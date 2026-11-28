@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  Background,
   Controls,
   Handle,
   Position,
@@ -64,6 +63,9 @@ function MandateNode({ data }: NodeProps) {
       </p>
       <h2>{short(mandate.holder)}</h2>
       <p className="scope">{scopeLabel(mandate.scope)}</p>
+      <div className="track" aria-hidden="true">
+        <span style={{ width: `${mandate.budget > 0 ? Math.min(100, (mandate.spent / mandate.budget) * 100) : 0}%` }} />
+      </div>
       <dl>
         <div>
           <dt>Budget</dt>
@@ -139,10 +141,18 @@ function Sandbox() {
     setRows(rows.map((row, rowIndex) => (rowIndex === index ? { ...row, ...patch } : row)));
   };
 
+  const reservedShare =
+    result && result.root_budget > 0 ? Math.min(100, (result.reserved / result.root_budget) * 100) : 0;
+
   return (
-    <section className="sandbox">
+    <section className="sandbox panel">
       <h2>Allocation sandbox</h2>
-      <p className="hashes">Root budget 100 CCD. Scope read and analyze.</p>
+      <p className="lede">Root budget 100 CCD. Scope read and analyze.</p>
+      <div className="columns" aria-hidden="true">
+        <span>Name</span>
+        <span>CCD</span>
+        <span>Scope</span>
+      </div>
       {rows.map((row, index) => (
         <div className="row" key={index}>
           <input
@@ -167,7 +177,7 @@ function Sandbox() {
         </div>
       ))}
       <div className="sandbox-actions">
-        <button type="button" onClick={() => check(rows)}>
+        <button className="solid" type="button" onClick={() => check(rows)}>
           Check
         </button>
         <button
@@ -190,9 +200,14 @@ function Sandbox() {
           Reset
         </button>
       </div>
-      {problem ? <p className="blocked">{problem}</p> : null}
       {result ? (
-        <p className={result.ok ? "ok" : "blocked"}>
+        <div className="meter" aria-hidden="true">
+          <span style={{ width: `${reservedShare}%` }} />
+        </div>
+      ) : null}
+      {problem ? <p className="verdict blocked">{problem}</p> : null}
+      {result ? (
+        <p className={result.ok ? "verdict ok" : "verdict blocked"}>
           <strong>
             {result.ok
               ? `Within authorized budget. ${ccd(result.reserved)} reserved and ${ccd(result.available)} available.`
@@ -200,7 +215,7 @@ function Sandbox() {
           </strong>
         </p>
       ) : (
-        <p className="hashes">Checking the reservation…</p>
+        <p className="lede">Checking the reservation…</p>
       )}
     </section>
   );
@@ -256,19 +271,19 @@ function Entrypoints() {
   };
 
   return (
-    <section className="sandbox">
+    <section className="sandbox panel">
       <h2>Entrypoint preview</h2>
-      <p className="hashes">Runs the live contract rules. Nothing is submitted.</p>
-      <div className="sandbox-actions">
+      <p className="lede">Runs the live contract rules. Nothing is submitted.</p>
+      <div className="sandbox-actions entry-grid">
         {PREVIEWS.map((action) => (
           <button key={action.name} type="button" onClick={() => run(action)} disabled={pending !== null}>
             {pending === action.name ? "Reading…" : action.name}
           </button>
         ))}
       </div>
-      {problem ? <p className="blocked">{problem}</p> : null}
+      {problem ? <p className="verdict blocked">{problem}</p> : null}
       {decision ? (
-        <p className={decision.allowed ? "ok" : "blocked"}>
+        <p className={decision.allowed ? "verdict ok" : "verdict blocked"}>
           <strong>
             {decision.name}: {decision.allowed ? "authorized" : decision.reason}
           </strong>
@@ -283,7 +298,7 @@ function GraphCanvas({ nodes, edges }: { nodes: Node[]; edges: Edge[] }) {
 
   useEffect(() => {
     if (nodes.length === 0) return;
-    const fit = () => fitView({ padding: 0.18, duration: 0 });
+    const fit = () => fitView({ padding: 0.28, duration: 0 });
     const frame = requestAnimationFrame(fit);
     window.addEventListener("resize", fit);
     return () => {
@@ -298,14 +313,13 @@ function GraphCanvas({ nodes, edges }: { nodes: Node[]; edges: Edge[] }) {
       edges={edges}
       nodeTypes={nodeTypes}
       fitView
-      fitViewOptions={{ padding: 0.18 }}
+      fitViewOptions={{ padding: 0.28 }}
       nodesDraggable={false}
       nodesConnectable={false}
       elementsSelectable={false}
       proOptions={{ hideAttribution: true }}
     >
-      <Background gap={18} color="#d9d3c7" />
-      <Controls showInteractive={false} />
+      <Controls showInteractive={false} position="top-right" />
     </ReactFlow>
   );
 }
@@ -325,7 +339,7 @@ function layout(mandates: Mandate[], stacked: boolean): { nodes: Node[]; edges: 
       nodes.push({
         id: String(mandate.id),
         type: "mandate",
-        position: { x: stacked ? 24 : 24 + depth * 390, y: here },
+        position: { x: stacked ? 48 : 48 + depth * 520, y: here },
         data: mandate,
         draggable: false,
       });
@@ -335,10 +349,15 @@ function layout(mandates: Mandate[], stacked: boolean): { nodes: Node[]; edges: 
           source: String(mandate.parent),
           target: String(mandate.id),
           label: mandate.closed ? "closed" : `${ccd(mandate.budget)} reserved`,
+          style: { stroke: "#1a1a1a", strokeWidth: 1.5 },
+          labelStyle: { fill: "#1a1a1a", fontSize: 12 },
+          labelBgStyle: { fill: "#f6f5f1", fillOpacity: 1 },
+          labelBgPadding: [8, 4],
+          labelBgBorderRadius: 0,
         });
       }
-      const next = place(mandate.id, depth + 1, stacked ? here + 220 : here);
-      cursor = Math.max(next, here + 210);
+      const next = place(mandate.id, depth + 1, stacked ? here + 300 : here);
+      cursor = Math.max(next, here + (stacked ? 300 : 48));
     }
     return cursor;
   };
@@ -352,10 +371,10 @@ export function App() {
   const [attacks, setAttacks] = useState<AttackReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [stacked, setStacked] = useState(() => window.matchMedia("(max-width: 860px)").matches);
+  const [stacked, setStacked] = useState(() => window.matchMedia("(max-width: 980px)").matches);
 
   useEffect(() => {
-    const query = window.matchMedia("(max-width: 860px)");
+    const query = window.matchMedia("(max-width: 980px)");
     const apply = () => setStacked(query.matches);
     query.addEventListener("change", apply);
     return () => query.removeEventListener("change", apply);
@@ -405,25 +424,41 @@ export function App() {
           <h1>MandateGraph</h1>
         </div>
         <div className="header-meta">
-          <a href={CONTRACT_URL}>Contract 13175,0</a>
-          <strong>{graph ? ccd(graph.balance) : "—"}</strong>
-          <span>held by the contract</span>
-          <button type="button" onClick={refresh} disabled={loading}>
-            {loading ? "Reading chain…" : "Refresh"}
-          </button>
+          <div className="holding">
+            <span>held by the contract</span>
+            <strong>{graph ? ccd(graph.balance) : "—"}</strong>
+          </div>
+          <div className="header-actions">
+            <a href={CONTRACT_URL}>Contract 13175,0</a>
+            {graph ? (
+              <span className="pill">{graph.mandates.every((mandate) => mandate.closed) ? "Tree closed" : "Tree open"}</span>
+            ) : null}
+            <button className="solid" type="button" onClick={refresh} disabled={loading}>
+              {loading ? "Reading chain…" : "Refresh"}
+            </button>
+          </div>
         </div>
       </header>
       {error ? <p className="banner">{error}</p> : null}
       <section className="workspace">
-        <div className="canvas">
-          <ReactFlowProvider>
-            <GraphCanvas nodes={flow.nodes} edges={flow.edges} />
-          </ReactFlowProvider>
+        <div className="stage">
+          <p className="canvas-note">
+            {graph
+              ? `${graph.mandates.length} mandates on contract 13175,0. ${ccd(graph.balance)} still held.`
+              : loading
+                ? "Reading the contract…"
+                : "No mandates loaded."}
+          </p>
+          <div className="canvas">
+            <ReactFlowProvider>
+              <GraphCanvas nodes={flow.nodes} edges={flow.edges} />
+            </ReactFlowProvider>
+          </div>
         </div>
         <aside>
           <Sandbox />
           <Entrypoints />
-          <section className="evidence">
+          <section className="evidence panel">
             <h2>Adversarial checks</h2>
             {(attacks?.attacks ?? []).map((attack) => (
               <p key={attack.name} className={attack.blocked ? "ok" : "blocked"}>
@@ -433,9 +468,9 @@ export function App() {
                 <span>{attack.detail}</span>
               </p>
             ))}
-            {attacks ? null : <p className="hashes">Running the checks…</p>}
+            {attacks ? null : <p className="lede">Running the checks…</p>}
           </section>
-          <section className="evidence">
+          <section className="evidence panel">
             <h2>Execution evidence</h2>
             {evidence?.error ? <p className="blocked">{evidence.error}</p> : null}
             {(evidence?.agents ?? []).map((agent) => (
@@ -452,19 +487,24 @@ export function App() {
                 <code>evidence {evidence.settlement.evidence.slice(0, 4)}…</code>
               </p>
             ) : (
-              <p className="hashes">Reading the settlement transaction…</p>
+              <p className="lede">Reading the settlement transaction…</p>
             )}
           </section>
-          <h2>Recorded transactions</h2>
-          <ol>
-            {(graph?.receipts ?? []).map((receipt) => (
-              <li key={receipt.hash} className={receipt.ok ? "ok" : "blocked"}>
-                <a href={txUrl(receipt.hash)}>{receipt.summary}</a>
-                <span>{receipt.detail}</span>
-                <code>{receipt.hash.slice(0, 16)}…</code>
-              </li>
-            ))}
-          </ol>
+          <section className="panel">
+            <h2>Recorded transactions</h2>
+            <ol>
+              {(graph?.receipts ?? []).map((receipt) => (
+                <li key={receipt.hash} className={receipt.ok ? "ok" : "blocked"}>
+                  <span className="mark" aria-hidden="true" />
+                  <div className="tx">
+                    <a href={txUrl(receipt.hash)}>{receipt.summary}</a>
+                    <span>{receipt.detail}</span>
+                    <code>{receipt.hash.slice(0, 16)}…</code>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </section>
         </aside>
       </section>
     </main>
