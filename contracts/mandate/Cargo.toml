@@ -1,0 +1,15 @@
+[package]
+name = "mandate"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Concordium mandate registry with conserved budgets across delegation"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+concordium-std = "11.0"
+
+[dev-dependencies]
+concordium-smart-contract-testing = "5.0"

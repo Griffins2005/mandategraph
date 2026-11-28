@@ -1,1 +1,8 @@
 __pycache__/
+.venv/
+target/
+*.wasm.v1
+*.export
+contracts/mandate/.deploy/
+node_modules/
+frontend/dist/
