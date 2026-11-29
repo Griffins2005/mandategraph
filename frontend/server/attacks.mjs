@@ -10,7 +10,7 @@ const backend = path.resolve(here, "../../backend");
 export async function loadAttacks() {
   const { stdout } = await exec(path.join(backend, ".venv/bin/python"), ["-m", "app.attacks"], {
     cwd: backend,
-    timeout: 10_000,
+    timeout: 30_000,
     maxBuffer: 1_000_000,
   });
   return JSON.parse(stdout);

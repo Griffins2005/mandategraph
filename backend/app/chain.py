@@ -1,9 +1,13 @@
 import json
 import re
 import subprocess
+import sys
+import tempfile
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
+
+from app.deployment import CONTRACT, TRANSACTIONS
 
 REPO = Path(__file__).resolve().parents[2]
 SCHEMA = REPO / "contracts" / "mandate" / ".deploy" / "schema.bin"
@@ -15,12 +19,16 @@ GRPC = [
     "--secure",
 ]
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
+BLOCK_HASH = re.compile(r"^[0-9a-fA-F]{64}$")
+MAX_MANDATES = 256
 
 
 @dataclass(frozen=True)
 class Snapshot:
     balance: int
     mandates: list[dict]
+    block: str = ""
+    cached: bool = False
 
 
 def strip_ansi(text: str) -> str:
@@ -40,6 +48,16 @@ def extract_json(text: str) -> dict | None:
             if depth == 0:
                 return json.loads(text[start : index + 1])
     return None
+
+
+def finalized_block(text: str) -> str:
+    for line in strip_ansi(text).splitlines():
+        if "Last finalized block:" not in line:
+            continue
+        token = line.split(":", 1)[1].strip().split()[0]
+        if BLOCK_HASH.fullmatch(token):
+            return token.lower()
+    raise ValueError("last finalized block was not in the client output")
 
 
 def parse_balance(text: str) -> int:
@@ -108,42 +126,78 @@ _cached_at = 0.0
 def load_snapshot() -> Snapshot:
     global _cached, _cached_at
     if _cached is not None and time.time() - _cached_at < 20:
-        return _cached
+        return replace(_cached, cached=True)
     snapshot = _read_snapshot()
     _cached = snapshot
     _cached_at = time.time()
     return snapshot
 
 
-def _read_snapshot() -> Snapshot:
+def _read_snapshot(run=_run) -> Snapshot:
     if not SCHEMA.is_file():
         raise FileNotFoundError(f"Missing schema at {SCHEMA}")
-    shown = _run([*GRPC, "contract", "show", "mandategraph"])
+    block = finalized_block(run([*GRPC, "consensus", "status"]))
+    shown = run([*GRPC, "contract", "show", "mandategraph", "--block", block])
     balance = parse_balance(shown)
     mandates = []
-    parameter = SCHEMA.parent / "id.json"
-    for mandate_id in range(1, 17):
-        parameter.write_text(f"{mandate_id}\n")
-        text = _run(
-            [
-                *GRPC,
-                "contract",
-                "invoke",
-                "mandategraph",
-                "--entrypoint",
-                "getMandate",
-                "--parameter-json",
-                str(parameter),
-                "--schema",
-                str(SCHEMA),
-                "--energy",
-                "10000",
-            ]
-        )
-        if "UnknownMandate" in text:
-            break
-        raw = extract_json(text)
-        if raw is None or "budget" not in raw:
-            raise ValueError(f"Could not read mandate {mandate_id}")
-        mandates.append(normalize(mandate_id, raw))
-    return Snapshot(balance=balance, mandates=mandates)
+    with tempfile.TemporaryDirectory(prefix="mandategraph-") as directory:
+        parameter = Path(directory) / "id.json"
+        for mandate_id in range(1, MAX_MANDATES + 1):
+            parameter.write_text(f"{mandate_id}\n")
+            text = run(
+                [
+                    *GRPC,
+                    "contract",
+                    "invoke",
+                    "mandategraph",
+                    "--entrypoint",
+                    "getMandate",
+                    "--parameter-json",
+                    str(parameter),
+                    "--schema",
+                    str(SCHEMA),
+                    "--energy",
+                    "10000",
+                    "--block",
+                    block,
+                ]
+            )
+            if "UnknownMandate" in text:
+                break
+            raw = extract_json(text)
+            if raw is None or "budget" not in raw:
+                raise ValueError(f"Could not read mandate {mandate_id}")
+            mandates.append(normalize(mandate_id, raw))
+        else:
+            raise ValueError(f"mandate scan stopped at {MAX_MANDATES} without UnknownMandate")
+    return Snapshot(balance=balance, mandates=mandates, block=block)
+
+
+def graph_payload(snapshot: Snapshot) -> dict:
+    mandates = []
+    for mandate in snapshot.mandates:
+        copied = dict(mandate)
+        for key in ("budget", "spent", "allocated", "available"):
+            copied[key] = str(copied[key])
+        mandates.append(copied)
+    return {
+        "contract": {"index": CONTRACT["index"], "subindex": CONTRACT["subindex"]},
+        "module": CONTRACT["module"],
+        "block": snapshot.block,
+        "balance": str(snapshot.balance),
+        "mandates": mandates,
+        "receipts": TRANSACTIONS,
+    }
+
+
+def main() -> None:
+    from app.blockchain.events import verified_history
+
+    payload = graph_payload(load_snapshot())
+    payload["receipts"] = verified_history()
+    json.dump(payload, sys.stdout)
+    sys.stdout.write("\n")
+
+
+if __name__ == "__main__":
+    main()

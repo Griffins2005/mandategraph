@@ -36,6 +36,12 @@ class AttackTests(unittest.TestCase):
         report = run_attacks()
         self.assertTrue(report["ok"], report)
         self.assertEqual(len(report["attacks"]), 6)
+        self.assertEqual([attack["kind"] for attack in report["attacks"]], ["policy"] * 5 + ["testnet"])
+
+    def test_overspend_follows_the_reject_code(self):
+        missed = run_attacks('status "rejected"\n\'delegate\' in \'mandate\' failed with code -14\n')
+        self.assertFalse(missed["attacks"][-1]["blocked"])
+        self.assertEqual(missed["attacks"][-1]["kind"], "testnet")
 
     def test_a_fresh_payment_is_still_allowed(self):
         node = mandate()

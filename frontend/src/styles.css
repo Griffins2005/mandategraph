@@ -282,10 +282,19 @@ aside h2,
 }
 
 .verdict {
+  display: grid;
+  gap: 4px;
   margin: 0;
   padding: 12px 14px;
   border: 1px solid var(--line);
   overflow-wrap: anywhere;
+}
+
+.verdict span {
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
 }
 
 .verdict strong {
@@ -307,6 +316,8 @@ aside h2,
 }
 
 .evidence p:last-child { margin-bottom: 0; }
+
+.evidence .verdict { margin: 14px 0; }
 
 .evidence strong {
   font-size: 17px;

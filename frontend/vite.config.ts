@@ -5,6 +5,7 @@ import { allocate } from "./server/allocate.mjs";
 import { loadEvidence } from "./server/evidence.mjs";
 import { loadGraph } from "./server/graph.mjs";
 import { preview } from "./server/preview.mjs";
+import { runWorkflow } from "./server/workflow.mjs";
 
 export default defineConfig({
   plugins: [
@@ -64,6 +65,22 @@ export default defineConfig({
         server.middlewares.use("/api/evidence", async (_req, res) => {
           try {
             const body = await loadEvidence();
+            res.setHeader("content-type", "application/json");
+            res.end(JSON.stringify(body));
+          } catch (error) {
+            res.statusCode = 500;
+            res.setHeader("content-type", "application/json");
+            res.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }));
+          }
+        });
+        server.middlewares.use("/api/workflow", async (req, res) => {
+          if (req.method !== "POST") {
+            res.statusCode = 405;
+            res.end();
+            return;
+          }
+          try {
+            const body = await runWorkflow();
             res.setHeader("content-type", "application/json");
             res.end(JSON.stringify(body));
           } catch (error) {

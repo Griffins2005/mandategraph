@@ -1,5 +1,7 @@
 from datetime import datetime, timezone
 
+from app.parameters import parse_time, valid_receipt
+
 MICRO = 1_000_000
 ROOT_BUDGET = 100 * MICRO
 CHILD_BUDGET = 60 * MICRO
@@ -89,7 +91,9 @@ def _inactive(mandate: dict, mandates: list[dict], now: datetime) -> str | None:
         depth += 1
         if current["closed"] or current["revoked"]:
             return "inactive"
-        expires = datetime.fromisoformat(current["expires"].replace("Z", "+00:00"))
+        expires = parse_time(current["expires"])
+        if expires is None:
+            return "invalid expiration"
         if expires <= now.astimezone(timezone.utc):
             return "mandate is expired"
         parent = current["parent"]
@@ -99,6 +103,16 @@ def _inactive(mandate: dict, mandates: list[dict], now: datetime) -> str | None:
         if current is None:
             return "unknown mandate"
     return "unknown mandate"
+
+
+def ancestor_status(mandate: dict, mandates: list[dict], now: datetime) -> str | None:
+    parent_id = mandate.get("parent")
+    if parent_id is None:
+        return None
+    parent = _by_id(mandates).get(parent_id)
+    if parent is None:
+        return "unknown mandate"
+    return _inactive(parent, mandates, now)
 
 
 def settle(
@@ -114,7 +128,7 @@ def settle(
 ) -> tuple[bool, str]:
     if sender != evaluator:
         return False, "evaluator required"
-    if len(receipt) != 32 or all(byte == 0 for byte in receipt):
+    if not valid_receipt(receipt):
         return False, "invalid receipt"
     if receipt in receipts:
         return False, "duplicate receipt"
@@ -133,7 +147,9 @@ def authorize(mandate: dict | None, operation: int, cost: int, now: datetime) ->
         return False, "mandate is closed"
     if mandate["revoked"]:
         return False, "mandate is revoked"
-    expires = datetime.fromisoformat(mandate["expires"].replace("Z", "+00:00"))
+    expires = parse_time(mandate["expires"])
+    if expires is None:
+        return False, "invalid expiration"
     if expires <= now.astimezone(timezone.utc):
         return False, "mandate is expired"
     if operation <= 0 or mandate["scope"] & operation != operation:

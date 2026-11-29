@@ -6,10 +6,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fastapi.testclient import TestClient
 
+from app.blockchain.events import Authority
 from app.chain import Snapshot
 from app.deployment import OWNER
+
+OTHER = "4" + "A" * 49
+STRANGER = "3" + "B" * 49
 from app.dispatch import dispatch
-from app.main import app, current_settlement_text, current_snapshot
+from app.main import app, current_authority, current_settlement_text, current_snapshot
 
 FUTURE = "2027-01-01T00:00:00Z"
 CLIENT = TestClient(app)
@@ -74,6 +78,10 @@ class EndpointTests(unittest.TestCase):
     def setUp(self):
         app.dependency_overrides[current_snapshot] = lambda: OPEN
         app.dependency_overrides[current_settlement_text] = lambda: SETTLEMENT
+        app.dependency_overrides[current_authority] = lambda: Authority(
+            frozenset({OWNER}),
+            frozenset({(17,) + (0,) * 31}),
+        )
 
     def tearDown(self):
         app.dependency_overrides.clear()
@@ -81,11 +89,11 @@ class EndpointTests(unittest.TestCase):
     def test_dispatch_register_does_not_touch_the_chain(self):
         status, body = dispatch("POST", "/register", {"sender": OWNER, "agent": "new-agent"})
         self.assertEqual(status, 200)
-        self.assertEqual(body["reason"], "authorized")
+        self.assertEqual(body["reason"], "invalid account")
 
     def test_catalog_lists_every_route(self):
         body = CLIENT.get("/").json()
-        self.assertEqual(len(body["endpoints"]), 16)
+        self.assertEqual(len(body["endpoints"]), 17)
         self.assertEqual(CLIENT.get("/health").json(), {"ok": True})
         self.assertEqual(CLIENT.get("/contract").json()["index"], 13175)
         self.assertEqual(len(CLIENT.get("/transactions").json()["transactions"]), 10)
@@ -101,6 +109,10 @@ class EndpointTests(unittest.TestCase):
     def test_register_root_delegate_and_settle_previews(self):
         self.assertEqual(
             CLIENT.post("/register", json={"sender": OWNER, "agent": "new-agent"}).json()["reason"],
+            "invalid account",
+        )
+        self.assertEqual(
+            CLIENT.post("/register", json={"sender": OWNER, "agent": OTHER}).json()["reason"],
             "authorized",
         )
         self.assertEqual(
@@ -108,7 +120,7 @@ class EndpointTests(unittest.TestCase):
             "already registered",
         )
         self.assertEqual(
-            CLIENT.post("/register", json={"sender": "stranger", "agent": "new-agent"}).json()["reason"],
+            CLIENT.post("/register", json={"sender": STRANGER, "agent": OTHER}).json()["reason"],
             "owner required",
         )
         root = {"sender": OWNER, "holder": OWNER, "scope": 3, "budget": 100_000_000, "expires": FUTURE}
@@ -145,6 +157,17 @@ class EndpointTests(unittest.TestCase):
             ).json()["reason"],
             "duplicate receipt",
         )
+        self.assertEqual(
+            CLIENT.post(
+                "/settlements",
+                json={"sender": OWNER, "mandate_id": 1, "operation": 1, "cost": 1000, "receipt": [256] + [0] * 31},
+            ).json()["reason"],
+            "invalid receipt",
+        )
+        self.assertEqual(
+            CLIENT.post("/roots", json={**root, "expires": "2027-01-01T00:00:00"}).json()["reason"],
+            "invalid expiration",
+        )
 
     def test_revoke_and_close_follow_the_open_tree(self):
         self.assertTrue(CLIENT.post("/revocations", json={"sender": OWNER, "mandate_id": 1}).json()["allowed"])
@@ -172,6 +195,41 @@ class EndpointTests(unittest.TestCase):
             CLIENT.post("/closures", json={"sender": OWNER, "mandate_id": 2}).json()["reason"],
             "already revoked",
         )
+
+    def test_authorize_rejects_an_open_child_of_a_revoked_root(self):
+        revoked = node(revoked=True, allocated=60_000_000, available=40_000_000)
+        child = node(
+            id=2,
+            parent=1,
+            scope=1,
+            budget=60_000_000,
+            spent=0,
+            allocated=0,
+            available=60_000_000,
+            delegable=False,
+        )
+        app.dependency_overrides[current_snapshot] = lambda: Snapshot(balance=100_000_000, mandates=[revoked, child])
+        body = CLIENT.post("/authorize", json={"mandate_id": 2, "operation": 1, "cost": 1000}).json()
+        self.assertFalse(body["allowed"])
+        self.assertEqual(body["reason"], "inactive")
+        self.assertFalse(body["final"])
+
+    def test_a_preview_is_not_final_authorization(self):
+        registered = CLIENT.post("/register", json={"sender": OWNER, "agent": "new-agent"}).json()
+        self.assertFalse(registered["final"])
+        self.assertFalse(registered["cached"])
+        self.assertNotIn("block", registered)
+        app.dependency_overrides[current_snapshot] = lambda: Snapshot(
+            balance=0,
+            mandates=CLOSED.mandates,
+            block="ab" * 32,
+            cached=True,
+        )
+        closed = CLIENT.post("/closures", json={"sender": OWNER, "mandate_id": 2}).json()
+        self.assertFalse(closed["final"])
+        self.assertTrue(closed["cached"])
+        self.assertEqual(closed["block"], "ab" * 32)
+        self.assertEqual(closed["reason"], "already revoked")
 
 
 if __name__ == "__main__":

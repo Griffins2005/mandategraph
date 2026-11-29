@@ -4,10 +4,10 @@ export type Mandate = {
   issuer: string;
   holder: string;
   scope: number;
-  budget: number;
-  spent: number;
-  allocated: number;
-  available: number;
+  budget: string;
+  spent: string;
+  allocated: string;
+  available: string;
   expires: string;
   delegable: boolean;
   revoked: boolean;
@@ -47,6 +47,7 @@ export type Attack = {
   name: string;
   blocked: boolean;
   detail: string;
+  kind: "policy" | "testnet";
 };
 
 export type AttackReport = {
@@ -69,10 +70,38 @@ export type Allocation = {
   rejected: (AllocationRow & { reason: string; available: number }) | null;
 };
 
+export type WorkflowStep = {
+  actor: string;
+  action: string;
+  ok: boolean;
+  detail: string;
+};
+
+export type WorkflowCall = {
+  entrypoint: string;
+  signer: string;
+  amount: number;
+  authorized: boolean;
+  reason: string;
+  submitted: boolean;
+};
+
+export type WorkflowReport = {
+  execution: string;
+  chain_submitted: boolean;
+  identity: string;
+  accounts: string[];
+  steps: WorkflowStep[];
+  calls: WorkflowCall[];
+  spent: number;
+  refunded: number;
+};
+
 export type Graph = {
   contract: { index: number; subindex: number };
   module: string;
-  balance: number;
+  block: string;
+  balance: string;
   mandates: Mandate[];
   receipts: Receipt[];
 };

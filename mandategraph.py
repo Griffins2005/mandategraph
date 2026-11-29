@@ -7,6 +7,8 @@ import hashlib, json
 
 class Rejected(ValueError): pass
 
+MAX_DEPTH = 8
+
 def require(ok, message):
     if not ok: raise Rejected(message)
 
@@ -26,6 +28,7 @@ class Mandate:
     spent: int = 0
     allocated: int = 0
     revoked: bool = False
+    closed: bool = False
 
     @property
     def available(self): return self.budget - self.spent - self.allocated
@@ -47,7 +50,7 @@ class Ledger:
         require(key in self._nodes, 'unknown mandate')
         n = self._nodes[key]
         while n:
-            require(not n.revoked and self.clock() < n.expires, 'mandate or ancestor inactive')
+            require(not n.revoked and not n.closed and self.clock() < n.expires, 'mandate or ancestor inactive')
             n = self._nodes[n.parent] if n.parent else None
         return self._nodes[key]
 
@@ -74,6 +77,7 @@ class Ledger:
             require(scope <= p.scope, 'scope escalation')
             require(expires <= p.expires, 'expiration escalation')
             require(budget <= p.available, 'budget exceeded')
+            require(self._depth(parent) < MAX_DEPTH, 'depth exceeded')
             key = self._create(parent,actor,holder,scope,budget,expires,delegable)
             p.allocated += budget
             return key
@@ -96,8 +100,60 @@ class Ledger:
             require(key in self._nodes, 'unknown mandate')
             n = self._nodes[key]
             require(actor in (self.owner,n.issuer), 'issuer or owner required')
-            require(not n.revoked, 'already revoked')
+            require(not n.revoked and not n.closed, 'already revoked')
             n.revoked = True; self._event('revoked',id=key,actor=actor)
+
+    def _depth(self, key):
+        depth = 0
+        seen = set()
+        current = key
+        while current is not None:
+            require(current not in seen, 'depth exceeded')
+            seen.add(current)
+            depth += 1
+            require(depth <= MAX_DEPTH, 'depth exceeded')
+            current = self._nodes[current].parent
+        return depth
+
+    def _chain_inactive(self, key):
+        current = key
+        seen = set()
+        while current is not None:
+            if current in seen:
+                return True
+            seen.add(current)
+            node = self._nodes[current]
+            if node.revoked or node.closed or self.clock() >= node.expires:
+                return True
+            current = node.parent
+        return False
+
+    def close(self, actor, key):
+        """Release an inactive mandate. A root refunds its remaining balance."""
+        with self._lock:
+            require(key in self._nodes, 'unknown mandate')
+            node = self._nodes[key]
+            require(actor in (self.owner, node.issuer), 'issuer or owner required')
+            require(not node.closed, 'already revoked')
+            require(node.allocated == 0, 'children outstanding')
+            require(self._chain_inactive(key), 'not closable')
+            released = node.available
+            if node.parent is not None:
+                parent = self._nodes[node.parent]
+                require(not parent.closed, 'inactive')
+                require(parent.allocated >= node.budget, 'budget exceeded')
+                parent.allocated -= node.budget
+                parent.spent += node.spent
+                require(parent.spent + parent.allocated <= parent.budget, 'budget exceeded')
+                node.revoked = True
+                node.closed = True
+                self._event('closed', id=key, released=released, refunded_to_owner=False)
+            else:
+                node.spent += released
+                node.revoked = True
+                node.closed = True
+                self._event('closed', id=key, released=released, refunded_to_owner=True)
+            return released
 
     def snapshot(self):
         with self._lock:

@@ -2,13 +2,20 @@ import json
 from datetime import datetime, timezone
 
 from app.allocate import reserve
+from app.blockchain.events import overspend_blocked
 from app.policy import settle
+from app.report import transaction_text
 
 NOW = datetime(2026, 11, 28, tzinfo=timezone.utc)
 EXPIRY = "2026-12-28T20:39:16Z"
 EVALUATOR = "evaluator"
 RECEIPT = (17,) + (0,) * 31
 OVERSPEND_TX = "a819c68331c04bface3fa93a84329d503420b928995da2d5a31f093ebd295ff4"
+OVERSPEND_STATUS = (
+    'Transaction is finalized into block 7c140a194dee242fb0fa0b8e05df267ebbfbf4d4e10439427c555d52fad67716 '
+    'with status "rejected" and cost 5.609713 CCD (660 NRG).\n'
+    "'delegate' in 'mandate' at {\"index\":13175,\"subindex\":0} failed with code -15\n"
+)
 
 
 def _mandate(**overrides) -> dict:
@@ -28,11 +35,11 @@ def _mandate(**overrides) -> dict:
     return base
 
 
-def _record(name: str, blocked: bool, detail: str) -> dict:
-    return {"name": name, "blocked": blocked, "detail": detail}
+def _record(name: str, blocked: bool, detail: str, kind: str) -> dict:
+    return {"name": name, "blocked": blocked, "detail": detail, "kind": kind}
 
 
-def run_attacks() -> dict:
+def run_attacks(overspend_status: str = OVERSPEND_STATUS) -> dict:
     root = _mandate()
     child = _mandate(
         id=2,
@@ -57,6 +64,7 @@ def run_attacks() -> dict:
             "Concurrent reservation",
             (not concurrent["ok"]) and concurrent["reserved"] == 60_000_000,
             "The second 60 CCD request is rejected. The first reservation stays.",
+            "policy",
         )
     )
 
@@ -66,6 +74,7 @@ def run_attacks() -> dict:
             "Permission escalation",
             not allowed and reason == "operation is outside the mandate scope",
             "An analyze payment on a read mandate is rejected.",
+            "policy",
         )
     )
 
@@ -78,6 +87,7 @@ def run_attacks() -> dict:
             "Revoked ancestor",
             not allowed and reason == "inactive",
             "A payment on a child whose root is revoked is rejected.",
+            "policy",
         )
     )
 
@@ -87,6 +97,7 @@ def run_attacks() -> dict:
             "Unauthorized settlement",
             not allowed and reason == "evaluator required",
             "A sender other than the evaluator is rejected.",
+            "policy",
         )
     )
 
@@ -97,14 +108,21 @@ def run_attacks() -> dict:
             "Receipt replay",
             first and not second and reason == "duplicate receipt",
             "The same receipt cannot pay twice.",
+            "policy",
         )
     )
 
+    blocked = overspend_blocked(overspend_status)
     attacks.append(
         _record(
             "On-chain overspend",
-            True,
-            f"A 50 CCD delegate was rejected on testnet with code -15. {OVERSPEND_TX[:16]}…",
+            blocked,
+            (
+                f"A 50 CCD delegate was rejected on testnet with code -15. {OVERSPEND_TX[:16]}…"
+                if blocked
+                else "The recorded overspend transaction did not reject delegate with code -15."
+            ),
+            "testnet",
         )
     )
 
@@ -112,4 +130,4 @@ def run_attacks() -> dict:
 
 
 if __name__ == "__main__":
-    print(json.dumps(run_attacks()))
+    print(json.dumps(run_attacks(transaction_text(OVERSPEND_TX))))

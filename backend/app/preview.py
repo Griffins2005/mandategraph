@@ -1,12 +1,15 @@
 from datetime import datetime, timezone
 
+from app.parameters import account_address, parse_time
 from app.policy import MAX_DEPTH, _inactive, settle
 
 Decision = tuple[bool, str]
 
 
-def _parse(expires: str) -> datetime:
-    return datetime.fromisoformat(expires.replace("Z", "+00:00"))
+def _accounts(*values: str) -> Decision | None:
+    if any(not account_address(value) for value in values):
+        return False, "invalid account"
+    return None
 
 
 def _find(mandates: list[dict], mandate_id: int) -> dict | None:
@@ -31,6 +34,9 @@ def _depth(mandate: dict, mandates: list[dict]) -> int | None:
 
 
 def preview_register(sender: str, agent: str, owner: str, agents: set[str]) -> Decision:
+    invalid = _accounts(sender, agent)
+    if invalid is not None:
+        return invalid
     if sender != owner:
         return False, "owner required"
     if agent in agents:
@@ -48,6 +54,9 @@ def preview_root(
     agents: set[str],
     now: datetime,
 ) -> Decision:
+    invalid = _accounts(sender, holder)
+    if invalid is not None:
+        return invalid
     if sender != owner:
         return False, "owner required"
     if budget <= 0:
@@ -56,7 +65,8 @@ def preview_root(
         return False, "unknown agent"
     if scope == 0:
         return False, "invalid scope"
-    if _parse(expires) <= now.astimezone(timezone.utc):
+    expiry = parse_time(expires)
+    if expiry is None or expiry <= now.astimezone(timezone.utc):
         return False, "invalid expiration"
     return True, "authorized"
 
@@ -72,6 +82,9 @@ def preview_delegate(
     agents: set[str],
     now: datetime,
 ) -> Decision:
+    invalid = _accounts(sender, holder)
+    if invalid is not None:
+        return invalid
     parent = _find(mandates, parent_id)
     if parent is None:
         return False, "unknown mandate"
@@ -89,10 +102,11 @@ def preview_delegate(
         return False, "unknown agent"
     if scope == 0 or parent["scope"] & scope != scope:
         return False, "scope escalation"
-    child_expiry = _parse(expires)
-    if child_expiry <= now.astimezone(timezone.utc):
+    child_expiry = parse_time(expires)
+    parent_expiry = parse_time(parent["expires"])
+    if child_expiry is None or parent_expiry is None or child_expiry <= now.astimezone(timezone.utc):
         return False, "invalid expiration"
-    if child_expiry > _parse(parent["expires"]):
+    if child_expiry > parent_expiry:
         return False, "expiration escalation"
     if budget <= 0:
         return False, "amount must be positive"
@@ -112,11 +126,17 @@ def preview_settlement(
     receipts: set[tuple[int, ...]],
     now: datetime,
 ) -> Decision:
+    invalid = _accounts(sender, evaluator)
+    if invalid is not None:
+        return invalid
     mandate = _find(mandates, mandate_id)
     return settle(sender, evaluator, mandate, mandates, operation, cost, receipt, receipts, now)
 
 
 def preview_revoke(sender: str, mandate_id: int, mandates: list[dict], owner: str) -> Decision:
+    invalid = _accounts(sender)
+    if invalid is not None:
+        return invalid
     mandate = _find(mandates, mandate_id)
     if mandate is None:
         return False, "unknown mandate"
@@ -134,6 +154,9 @@ def preview_close(
     owner: str,
     now: datetime,
 ) -> Decision:
+    invalid = _accounts(sender)
+    if invalid is not None:
+        return invalid
     mandate = _find(mandates, mandate_id)
     if mandate is None:
         return False, "unknown mandate"

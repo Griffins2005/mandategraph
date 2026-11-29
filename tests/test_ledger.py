@@ -47,6 +47,26 @@ class TestLedger(unittest.TestCase):
     def test_bad_evaluator(self):
         b=self.child()
         with self.assertRaises(Rejected): self.l.settle('b',b,'read',1,'r','a'*64,'b')
+    def test_depth_is_bounded(self):
+        parent = self.r
+        for _ in range(7):
+            parent = self.l.delegate('a', parent, 'a', {'read'}, 1, 90, delegable=True)
+        with self.assertRaises(Rejected) as caught:
+            self.l.delegate('a', parent, 'a', {'read'}, 1, 90, delegable=True)
+        self.assertEqual(str(caught.exception), 'depth exceeded')
+
+    def test_close_refunds_unspent_balance(self):
+        child = self.child(budget=60, delegable=False)
+        self.l.settle('b', child, 'read', 25, 'receipt', 'ab' * 32, 'judge')
+        with self.assertRaises(Rejected):
+            self.l.close('owner', self.r)
+        self.l.revoke('owner', self.r)
+        self.assertEqual(self.l.close('owner', child), 35)
+        self.assertEqual(self.l.close('owner', self.r), 75)
+        root = next(mandate for mandate in self.l.snapshot()['mandates'] if mandate['id'] == self.r)
+        self.assertTrue(root['closed'])
+        self.assertEqual(root['spent'], 100)
+
     def test_failed_request_unchanged(self):
         before=self.l.snapshot()
         with self.assertRaises(Rejected): self.child(holder='unknown')

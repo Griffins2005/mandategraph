@@ -107,7 +107,10 @@ class PolicyTests(unittest.TestCase):
             app.dependency_overrides.clear()
         self.assertEqual(verified.status_code, 200)
         self.assertTrue(verified.json()["ok"])
-        self.assertEqual(denied.json(), {"allowed": False, "reason": "mandate is closed"})
+        self.assertEqual(
+            denied.json(),
+            {"allowed": False, "reason": "mandate is closed", "final": False, "cached": False},
+        )
 
 
 if __name__ == "__main__":

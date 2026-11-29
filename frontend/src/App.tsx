@@ -11,13 +11,24 @@ import {
   type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import type { Allocation, AttackReport, EvidenceReport, Graph, Mandate } from "./types";
+import type { Allocation, AttackReport, EvidenceReport, Graph, Mandate, WorkflowReport } from "./types";
 
 const CONTRACT_URL =
   "https://testnet.ccdscan.io/?dcount=1&dentity=contract&dcontractAddressIndex=13175&dcontractAddressSubIndex=0";
 
-function ccd(micro: number) {
-  return `${(micro / 1_000_000).toLocaleString("en-US", { maximumFractionDigits: 6 })} CCD`;
+function ccd(micro: string | number) {
+  const value = BigInt(micro);
+  const sign = value < 0n ? "-" : "";
+  const abs = value < 0n ? -value : value;
+  const whole = (abs / 1_000_000n).toString();
+  const fraction = (abs % 1_000_000n).toString().padStart(6, "0").replace(/0+$/, "");
+  return `${sign}${fraction ? `${whole}.${fraction}` : whole} CCD`;
+}
+
+function percent(part: string, total: string) {
+  const whole = BigInt(total);
+  if (whole <= 0n) return 0;
+  return Math.min(100, Number((BigInt(part) * 10_000n) / whole) / 100);
 }
 
 function short(address: string) {
@@ -64,7 +75,7 @@ function MandateNode({ data }: NodeProps) {
       <h2>{short(mandate.holder)}</h2>
       <p className="scope">{scopeLabel(mandate.scope)}</p>
       <div className="track" aria-hidden="true">
-        <span style={{ width: `${mandate.budget > 0 ? Math.min(100, (mandate.spent / mandate.budget) * 100) : 0}%` }} />
+        <span style={{ width: `${percent(mandate.spent, mandate.budget)}%` }} />
       </div>
       <dl>
         <div>
@@ -81,7 +92,7 @@ function MandateNode({ data }: NodeProps) {
         </div>
         <div>
           <dt>Available</dt>
-          <dd>{ccd(mandate.closed ? 0 : mandate.available)}</dd>
+          <dd>{ccd(mandate.closed ? "0" : mandate.available)}</dd>
         </div>
       </dl>
       <Handle type="source" position={Position.Right} />
@@ -246,9 +257,73 @@ const PREVIEWS: { name: string; path: string; body: Record<string, unknown> }[] 
   },
 ];
 
+function WorkflowRun() {
+  const [report, setReport] = useState<WorkflowReport | null>(null);
+  const [pending, setPending] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  const run = () => {
+    setPending(true);
+    setProblem(null);
+    fetch("/api/workflow", { method: "POST" })
+      .then(async (response) => {
+        const body = await response.json();
+        if (!response.ok) throw new Error(body.error ?? response.statusText);
+        setReport(body as WorkflowReport);
+      })
+      .catch((reason: unknown) => setProblem(reason instanceof Error ? reason.message : String(reason)))
+      .finally(() => setPending(false));
+  };
+
+  return (
+    <section className="evidence panel">
+      <h2>Agent workflow</h2>
+      <p className="lede">Five roles on the reference ledger. Nothing is submitted to Concordium.</p>
+      <button className="solid" type="button" onClick={run} disabled={pending}>
+        {pending ? "Running…" : "Run research"}
+      </button>
+      {problem ? <p className="verdict blocked">{problem}</p> : null}
+      {report ? (
+        <>
+          <p className="verdict ok">
+            <strong>
+              {ccd(report.spent)} settled and {ccd(report.refunded)} refunded on the reference ledger.{" "}
+              {report.calls.filter((call) => call.authorized).length} contract calls are ready to sign.
+            </strong>
+          </p>
+          {report.calls.map((call, index) => (
+            <p key={`${call.entrypoint}-${index}`} className={call.authorized ? "ok" : "blocked"}>
+              <strong>
+                {call.signer} {call.authorized ? call.entrypoint : "blocked"}
+              </strong>
+              <span>{call.authorized ? "Ready to sign. Nothing was submitted." : call.reason}</span>
+            </p>
+          ))}
+          {report.steps.map((step, index) => (
+            <p key={`${step.actor}-${step.action}-${index}`} className={step.ok ? "ok" : "blocked"}>
+              <strong>
+                {step.actor} {step.ok ? step.action : "blocked"}
+              </strong>
+              <span>{step.detail}</span>
+            </p>
+          ))}
+        </>
+      ) : null}
+    </section>
+  );
+}
+
 function Entrypoints() {
   const [pending, setPending] = useState<string | null>(null);
-  const [decision, setDecision] = useState<{ name: string; allowed: boolean; reason: string } | null>(null);
+  const [decision, setDecision] = useState<{
+    name: string;
+    allowed: boolean;
+    reason: string;
+    cached: boolean;
+    simulated: boolean;
+    block: string;
+    reachedNode: boolean;
+  } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
   const run = (action: (typeof PREVIEWS)[number]) => {
@@ -264,7 +339,15 @@ function Entrypoints() {
         if (!response.ok) throw new Error(payload.error ?? response.statusText);
         const result = payload.body ?? payload;
         if (payload.status && payload.status >= 400) throw new Error(result.detail ?? result.error ?? "preview failed");
-        setDecision({ name: action.name, allowed: Boolean(result.allowed), reason: String(result.reason) });
+        setDecision({
+          name: action.name,
+          allowed: Boolean(result.allowed),
+          reason: String(result.reason),
+          cached: Boolean(result.cached),
+          simulated: Boolean(result.simulated),
+          block: typeof result.block === "string" ? result.block : "",
+          reachedNode: result.reached_node !== false,
+        });
       })
       .catch((reason: unknown) => setProblem(reason instanceof Error ? reason.message : String(reason)))
       .finally(() => setPending(null));
@@ -273,7 +356,7 @@ function Entrypoints() {
   return (
     <section className="sandbox panel">
       <h2>Entrypoint preview</h2>
-      <p className="lede">Runs the live contract rules. Nothing is submitted.</p>
+      <p className="lede">Simulates the contract on a finalized block. Nothing is submitted.</p>
       <div className="sandbox-actions entry-grid">
         {PREVIEWS.map((action) => (
           <button key={action.name} type="button" onClick={() => run(action)} disabled={pending !== null}>
@@ -285,8 +368,17 @@ function Entrypoints() {
       {decision ? (
         <p className={decision.allowed ? "verdict ok" : "verdict blocked"}>
           <strong>
-            {decision.name}: {decision.allowed ? "authorized" : decision.reason}
+            {decision.name}: {decision.allowed && !decision.simulated ? "preview" : decision.reason}
           </strong>
+          <span>
+            {decision.simulated
+              ? decision.reachedNode
+                ? `Simulated on the contract${decision.block ? ` at block ${decision.block.slice(0, 8)}` : ""}. Nothing was submitted.`
+                : "The client rejected the parameter. Nothing was submitted."
+              : decision.cached
+                ? "Preview against a cached contract read. A signed transaction is the authorization."
+                : "Preview against the current contract read. A signed transaction is the authorization."}
+          </span>
         </p>
       ) : null}
     </section>
@@ -444,7 +536,7 @@ export function App() {
         <div className="stage">
           <p className="canvas-note">
             {graph
-              ? `${graph.mandates.length} mandates on contract 13175,0. ${ccd(graph.balance)} still held.`
+              ? `${graph.mandates.length} mandates on contract 13175,0. ${ccd(graph.balance)} still held. Block ${graph.block.slice(0, 8)}.`
               : loading
                 ? "Reading the contract…"
                 : "No mandates loaded."}
@@ -457,6 +549,7 @@ export function App() {
         </div>
         <aside>
           <Sandbox />
+          <WorkflowRun />
           <Entrypoints />
           <section className="evidence panel">
             <h2>Adversarial checks</h2>
@@ -465,7 +558,10 @@ export function App() {
                 <strong>
                   {attack.name} {attack.blocked ? "blocked" : "got through"}
                 </strong>
-                <span>{attack.detail}</span>
+                <span>
+                  {attack.kind === "testnet" ? "Recorded testnet. " : "Policy check. "}
+                  {attack.detail}
+                </span>
               </p>
             ))}
             {attacks ? null : <p className="lede">Running the checks…</p>}

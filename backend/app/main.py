@@ -3,11 +3,13 @@ from datetime import datetime, timezone
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
+from app.agents.orchestrator import run as run_workflow
 from app.allocate import PARENT_SCOPE, ROOT_BUDGET, reserve
 from app.attacks import run_attacks
+from app.blockchain.events import Authority, load_authority
 from app.chain import Snapshot, load_snapshot
-from app.deployment import AGENTS, CONTRACT, EVALUATOR, OWNER, TRANSACTIONS, USED_RECEIPTS
-from app.policy import authorize, closed_workflow, invariants
+from app.deployment import CONTRACT, EVALUATOR, OWNER, TRANSACTIONS
+from app.policy import ancestor_status, authorize, closed_workflow, invariants
 from app.preview import (
     preview_close,
     preview_delegate,
@@ -20,7 +22,7 @@ from app.report import SETTLEMENT_TX, review_settlement, transaction_text
 
 app = FastAPI(
     title="MandateGraph",
-    description="Reads contract 13175 on Concordium testnet and previews every entrypoint. Previews do not submit transactions.",
+    description="Reads contract 13175 on Concordium testnet and previews every entrypoint. A preview is not final authorization and does not submit a transaction.",
 )
 
 
@@ -28,13 +30,20 @@ def current_snapshot() -> Snapshot:
     return load_snapshot()
 
 
+def current_authority() -> Authority:
+    return load_authority()
+
+
 def current_settlement_text() -> str:
     return transaction_text(SETTLEMENT_TX)
 
 
-def _decision(result: tuple[bool, str]) -> dict:
+def _decision(result: tuple[bool, str], *, cached: bool, block: str = "") -> dict:
     allowed, reason = result
-    return {"allowed": allowed, "reason": reason}
+    body = {"allowed": allowed, "reason": reason, "final": False, "cached": cached}
+    if block:
+        body["block"] = block
+    return body
 
 
 def _now() -> datetime:
@@ -117,6 +126,7 @@ def index() -> dict:
             "POST /settlements",
             "POST /revocations",
             "POST /closures",
+            "POST /workflow",
         ],
     }
 
@@ -177,24 +187,46 @@ def allocate_mandates(body: AllocateRequest) -> dict:
 @app.post("/authorize")
 def authorize_settle(body: SettleRequest, snapshot: Snapshot = Depends(current_snapshot)) -> dict:
     found = next((item for item in snapshot.mandates if item["id"] == body.mandate_id), None)
-    allowed, reason = authorize(found, body.operation, body.cost, _now())
-    return {"allowed": allowed, "reason": reason}
+    now = _now()
+    if found is not None and not found.get("closed") and not found.get("revoked"):
+        blocked = ancestor_status(found, snapshot.mandates, now)
+        if blocked is not None:
+            return _decision((False, blocked), cached=snapshot.cached, block=snapshot.block)
+    allowed, reason = authorize(found, body.operation, body.cost, now)
+    return _decision((allowed, reason), cached=snapshot.cached, block=snapshot.block)
 
 
 @app.post("/register")
-def register_agent(body: RegisterRequest) -> dict:
-    return _decision(preview_register(body.sender, body.agent, OWNER, AGENTS))
+def register_agent(body: RegisterRequest, authority: Authority = Depends(current_authority)) -> dict:
+    return _decision(
+        preview_register(body.sender, body.agent, OWNER, set(authority.agents)),
+        cached=authority.cached,
+    )
 
 
 @app.post("/roots")
-def create_root(body: RootRequest) -> dict:
+def create_root(body: RootRequest, authority: Authority = Depends(current_authority)) -> dict:
     return _decision(
-        preview_root(body.sender, body.holder, body.scope, body.budget, body.expires, OWNER, AGENTS, _now())
+        preview_root(
+            body.sender,
+            body.holder,
+            body.scope,
+            body.budget,
+            body.expires,
+            OWNER,
+            set(authority.agents),
+            _now(),
+        ),
+        cached=authority.cached,
     )
 
 
 @app.post("/delegations")
-def delegate(body: DelegateRequest, snapshot: Snapshot = Depends(current_snapshot)) -> dict:
+def delegate(
+    body: DelegateRequest,
+    snapshot: Snapshot = Depends(current_snapshot),
+    authority: Authority = Depends(current_authority),
+) -> dict:
     return _decision(
         preview_delegate(
             body.sender,
@@ -204,14 +236,20 @@ def delegate(body: DelegateRequest, snapshot: Snapshot = Depends(current_snapsho
             body.budget,
             body.expires,
             snapshot.mandates,
-            AGENTS,
+            set(authority.agents),
             _now(),
-        )
+        ),
+        cached=snapshot.cached or authority.cached,
+        block=snapshot.block,
     )
 
 
 @app.post("/settlements")
-def settle_payment(body: SettlementRequest, snapshot: Snapshot = Depends(current_snapshot)) -> dict:
+def settle_payment(
+    body: SettlementRequest,
+    snapshot: Snapshot = Depends(current_snapshot),
+    authority: Authority = Depends(current_authority),
+) -> dict:
     return _decision(
         preview_settlement(
             body.sender,
@@ -221,17 +259,32 @@ def settle_payment(body: SettlementRequest, snapshot: Snapshot = Depends(current
             body.cost,
             tuple(body.receipt),
             snapshot.mandates,
-            USED_RECEIPTS,
+            set(authority.receipts),
             _now(),
-        )
+        ),
+        cached=snapshot.cached or authority.cached,
+        block=snapshot.block,
     )
 
 
 @app.post("/revocations")
 def revoke(body: MandateAction, snapshot: Snapshot = Depends(current_snapshot)) -> dict:
-    return _decision(preview_revoke(body.sender, body.mandate_id, snapshot.mandates, OWNER))
+    return _decision(
+        preview_revoke(body.sender, body.mandate_id, snapshot.mandates, OWNER),
+        cached=snapshot.cached,
+        block=snapshot.block,
+    )
 
 
 @app.post("/closures")
 def close(body: MandateAction, snapshot: Snapshot = Depends(current_snapshot)) -> dict:
-    return _decision(preview_close(body.sender, body.mandate_id, snapshot.mandates, OWNER, _now()))
+    return _decision(
+        preview_close(body.sender, body.mandate_id, snapshot.mandates, OWNER, _now()),
+        cached=snapshot.cached,
+        block=snapshot.block,
+    )
+
+
+@app.post("/workflow")
+def workflow() -> dict:
+    return run_workflow()

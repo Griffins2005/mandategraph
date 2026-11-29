@@ -6,3 +6,7 @@ target/
 contracts/mandate/.deploy/
 node_modules/
 frontend/dist/
+.DS_Store
+3N1BvFQw3cHhVxxe3fgAbA3LZtTRMZhx4WhEJpwJjXyG837Gcg.export
+next.md
+starter.md
