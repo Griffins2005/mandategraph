@@ -20,7 +20,9 @@ from app.agents.data_provider import write_brief
 from app.agents.evaluator import review
 from app.agents.research import plan
 from app.agents.roles import ANALYST, DATA, EVALUATOR, OWNER, RESEARCH, ROLES
-from app.blockchain.transactions import as_bytes, signable_plan
+from app.blockchain.accounts import address_map, load_bindings
+from app.blockchain.executor import prepare
+from app.blockchain.transactions import as_bytes, signable_plan, voucher_plan
 from app.evidence.artifacts import digest
 from app.evidence.verification import matches
 from app.identity.registry import lookup
@@ -138,7 +140,11 @@ def run(clock=None) -> dict:
         "refunded": refunded,
         "mandates": snapshot["mandates"],
     }
-    report["calls"] = signable_plan(report, expires_at, opened)
+    bindings = load_bindings()
+    bound_map = address_map(bindings)
+    report["bindings"] = bindings
+    report["calls"] = prepare(signable_plan(report, expires_at, opened, bound_map))
+    report["vouchers"] = voucher_plan(report, expires_at, bound_map)
     return report
 
 

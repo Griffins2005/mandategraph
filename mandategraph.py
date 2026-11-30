@@ -1,19 +1,33 @@
-"""Local reference model. Actor names are NOT authenticated identities."""
+"""Local v2 reference model. Actor names are NOT authenticated identities."""
 from dataclasses import dataclass, asdict
 from threading import RLock
 from time import time
 from uuid import uuid4
-import hashlib, json
+import hashlib
+import json
 
-class Rejected(ValueError): pass
+
+class Rejected(ValueError):
+    pass
+
 
 MAX_DEPTH = 8
+MAX_CHILDREN_PER_MANDATE = 32
+MIN_MANDATE_BUDGET = 1_000
+MAX_CLAIM_GRACE_SEC = 86_400
+
 
 def require(ok, message):
-    if not ok: raise Rejected(message)
+    if not ok:
+        raise Rejected(message)
 
-def amount(n):
-    require(type(n) is int and n > 0, 'amount must be a positive integer in microCCD')
+
+def amount(n, minimum=1):
+    require(
+        type(n) is int and n >= minimum,
+        'amount must be a positive integer in microCCD' if minimum == 1 else f'amount below minimum budget ({minimum})',
+    )
+
 
 @dataclass
 class Mandate:
@@ -21,87 +35,214 @@ class Mandate:
     parent: str | None
     issuer: str
     holder: str
+    evaluator: str
     scope: frozenset[str]
     budget: int
     expires: int
     delegable: bool
-    spent: int = 0
+    settled: int = 0
+    refunded: int = 0
     allocated: int = 0
-    revoked: bool = False
+    active_children: int = 0
+    claim_grace: int = 0
+    revoked_at: int | None = None
     closed: bool = False
 
     @property
-    def available(self): return self.budget - self.spent - self.allocated
+    def spent(self):
+        return self.settled
+
+    @property
+    def revoked(self):
+        return self.revoked_at is not None
+
+    @property
+    def available(self):
+        return self.budget - self.settled - self.refunded - self.allocated
+
 
 class Ledger:
-    def __init__(self, owner, evaluator, agents, clock=time):
+    def __init__(self, owner, evaluator, agents, clock=time, min_budget=1):
         self.owner, self.evaluator = owner, evaluator
         self.agents = frozenset(agents)  # fixture allowlist, not registry verification
         self.clock = clock
+        self.min_budget = min_budget
         self._nodes, self._events, self._settled = {}, [], set()
+        self.total_funded = 0
+        self.total_settled = 0
+        self.total_refunded = 0
         self._lock = RLock()
 
     def _event(self, kind, **data):
-        event = dict(seq=len(self._events), kind=kind, previous=self._events[-1]['hash'] if self._events else '0'*64, **data)
+        event = dict(
+            seq=len(self._events),
+            kind=kind,
+            previous=self._events[-1]['hash'] if self._events else '0' * 64,
+            **data,
+        )
         event['hash'] = hashlib.sha256(json.dumps(event, sort_keys=True).encode()).hexdigest()
         self._events.append(event)
 
-    def _active(self, key):
+    def _delegation_active(self, key):
         require(key in self._nodes, 'unknown mandate')
+        now = self.clock()
         n = self._nodes[key]
         while n:
-            require(not n.revoked and not n.closed and self.clock() < n.expires, 'mandate or ancestor inactive')
+            require(
+                n.revoked_at is None and not n.closed and now < n.expires,
+                'mandate or ancestor inactive',
+            )
             n = self._nodes[n.parent] if n.parent else None
         return self._nodes[key]
 
-    def _create(self, parent, issuer, holder, scope, budget, expires, delegable):
-        amount(budget)
+    def _settlement_active(self, key):
+        require(key in self._nodes, 'unknown mandate')
+        now = self.clock()
+        n = self._nodes[key]
+        while n:
+            require(not n.closed and now < n.expires, 'mandate or ancestor inactive')
+            if n.revoked_at is not None:
+                require(
+                    now <= n.revoked_at + n.claim_grace,
+                    'mandate or ancestor inactive',
+                )
+            n = self._nodes[n.parent] if n.parent else None
+        return self._nodes[key]
+
+    def _create(self, parent, issuer, holder, evaluator, scope, budget, expires, delegable, claim_grace):
+        amount(budget, self.min_budget)
         require(holder in self.agents, 'agent not allowlisted')
         require(type(expires) is int and expires > self.clock(), 'invalid expiration')
-        require(bool(scope) and all(isinstance(s,str) and s for s in scope), 'invalid scope')
+        require(
+            type(claim_grace) is int and 0 <= claim_grace <= MAX_CLAIM_GRACE_SEC,
+            'claim grace exceeded',
+        )
+        require(bool(scope) and all(isinstance(s, str) and s for s in scope), 'invalid scope')
         key = uuid4().hex
-        self._nodes[key] = Mandate(key,parent,issuer,holder,frozenset(scope),budget,expires,delegable)
-        self._event('created', id=key,parent=parent,issuer=issuer,holder=holder,scope=sorted(scope),budget=budget,expires=expires,delegable=delegable)
+        self._nodes[key] = Mandate(
+            id=key,
+            parent=parent,
+            issuer=issuer,
+            holder=holder,
+            evaluator=evaluator,
+            scope=frozenset(scope),
+            budget=budget,
+            expires=expires,
+            delegable=delegable,
+            claim_grace=claim_grace,
+        )
+        self._event(
+            'created',
+            id=key,
+            parent=parent,
+            issuer=issuer,
+            holder=holder,
+            evaluator=evaluator,
+            scope=sorted(scope),
+            budget=budget,
+            expires=expires,
+            claim_grace=claim_grace,
+            delegable=delegable,
+        )
         return key
 
-    def create_root(self, actor, holder, scope, budget, expires, delegable=True):
+    def create_root(self, actor, holder, scope, budget, expires, delegable=True, evaluator=None, claim_grace=0):
         with self._lock:
             require(actor == self.owner, 'owner required')
-            return self._create(None, actor, holder, frozenset(scope),budget,expires,delegable)
+            key = self._create(
+                None,
+                actor,
+                holder,
+                evaluator or self.evaluator,
+                frozenset(scope),
+                budget,
+                expires,
+                delegable,
+                claim_grace,
+            )
+            self.total_funded += budget
+            return key
 
-    def delegate(self, actor, parent, holder, scope, budget, expires, delegable=False):
+    def delegate(
+        self,
+        actor,
+        parent,
+        holder,
+        scope,
+        budget,
+        expires,
+        delegable=False,
+        evaluator=None,
+        claim_grace=None,
+    ):
         with self._lock:
-            p = self._active(parent); scope = frozenset(scope)
-            amount(budget)
+            p = self._delegation_active(parent)
+            scope = frozenset(scope)
+            amount(budget, self.min_budget)
             require(actor == p.holder and p.delegable, 'delegation not authorized')
             require(scope <= p.scope, 'scope escalation')
             require(expires <= p.expires, 'expiration escalation')
             require(budget <= p.available, 'budget exceeded')
+            require(p.active_children < MAX_CHILDREN_PER_MANDATE, 'too many children')
             require(self._depth(parent) < MAX_DEPTH, 'depth exceeded')
-            key = self._create(parent,actor,holder,scope,budget,expires,delegable)
+            grace = p.claim_grace if claim_grace is None else claim_grace
+            require(type(grace) is int and 0 <= grace <= p.claim_grace, 'claim grace exceeded')
+            key = self._create(
+                parent,
+                actor,
+                holder,
+                evaluator or p.evaluator,
+                scope,
+                budget,
+                expires,
+                delegable,
+                grace,
+            )
             p.allocated += budget
+            p.active_children += 1
             return key
 
     def settle(self, actor, key, operation, cost, receipt, evidence_hash, approved_by):
         """Record a simulated payout, not transfer funds. Trusted evaluator fixture."""
         with self._lock:
-            n = self._active(key); amount(cost)
+            n = self._settlement_active(key)
+            amount(cost)
             require(actor == n.holder, 'holder required')
-            require(approved_by == self.evaluator, 'evaluator approval required')
+            require(approved_by == n.evaluator, 'evaluator approval required')
             require(operation in n.scope, 'operation outside scope')
             require(cost <= n.available, 'budget exceeded')
-            require(isinstance(receipt,str) and bool(receipt) and receipt not in self._settled, 'duplicate or invalid receipt')
-            require(isinstance(evidence_hash,str) and len(evidence_hash)==64 and all(c in '0123456789abcdef' for c in evidence_hash), 'invalid evidence hash')
-            n.spent += cost; self._settled.add(receipt)
-            self._event('settled', id=key, operation=operation,cost=cost,receipt=receipt,evidence_hash=evidence_hash,evaluator=approved_by)
+            require(
+                isinstance(receipt, str) and bool(receipt) and receipt not in self._settled,
+                'duplicate or invalid receipt',
+            )
+            require(
+                isinstance(evidence_hash, str)
+                and len(evidence_hash) == 64
+                and all(c in '0123456789abcdef' for c in evidence_hash),
+                'invalid evidence hash',
+            )
+            n.settled += cost
+            self._settled.add(receipt)
+            self.total_settled += cost
+            self._event(
+                'settled',
+                id=key,
+                operation=operation,
+                cost=cost,
+                receipt=receipt,
+                evidence_hash=evidence_hash,
+                evaluator=approved_by,
+            )
 
     def revoke(self, actor, key):
         with self._lock:
             require(key in self._nodes, 'unknown mandate')
             n = self._nodes[key]
-            require(actor in (self.owner,n.issuer), 'issuer or owner required')
-            require(not n.revoked and not n.closed, 'already revoked')
-            n.revoked = True; self._event('revoked',id=key,actor=actor)
+            require(actor in (self.owner, n.issuer), 'issuer or owner required')
+            require(n.revoked_at is None and not n.closed, 'already revoked')
+            now = int(self.clock())
+            n.revoked_at = now
+            self._event('revoked', id=key, actor=actor, revoked_at=now)
 
     def _depth(self, key):
         depth = 0
@@ -115,46 +256,77 @@ class Ledger:
             current = self._nodes[current].parent
         return depth
 
-    def _chain_inactive(self, key):
+    def _closable(self, key):
+        now = self.clock()
         current = key
         seen = set()
+        inactive = False
         while current is not None:
             if current in seen:
                 return True
             seen.add(current)
             node = self._nodes[current]
-            if node.revoked or node.closed or self.clock() >= node.expires:
+            if node.closed or now >= node.expires:
                 return True
+            if node.revoked_at is not None:
+                if now < node.revoked_at + node.claim_grace:
+                    return False
+                inactive = True
             current = node.parent
-        return False
+        return inactive
 
     def close(self, actor, key):
-        """Release an inactive mandate. A root refunds its remaining balance."""
+        """Release an inactive mandate once any revocation grace window has elapsed."""
         with self._lock:
             require(key in self._nodes, 'unknown mandate')
             node = self._nodes[key]
             require(actor in (self.owner, node.issuer), 'issuer or owner required')
             require(not node.closed, 'already revoked')
-            require(node.allocated == 0, 'children outstanding')
-            require(self._chain_inactive(key), 'not closable')
+            require(node.allocated == 0 and node.active_children == 0, 'children outstanding')
+            require(self._closable(key), 'not closable')
             released = node.available
             if node.parent is not None:
                 parent = self._nodes[node.parent]
                 require(not parent.closed, 'inactive')
                 require(parent.allocated >= node.budget, 'budget exceeded')
                 parent.allocated -= node.budget
-                parent.spent += node.spent
-                require(parent.spent + parent.allocated <= parent.budget, 'budget exceeded')
-                node.revoked = True
+                parent.active_children -= 1
+                parent.settled += node.settled
+                require(
+                    parent.settled + parent.refunded + parent.allocated <= parent.budget,
+                    'budget exceeded',
+                )
                 node.closed = True
                 self._event('closed', id=key, released=released, refunded_to_owner=False)
             else:
-                node.spent += released
-                node.revoked = True
+                node.refunded += released
                 node.closed = True
+                self.total_refunded += released
                 self._event('closed', id=key, released=released, refunded_to_owner=True)
             return released
 
+    def totals(self):
+        with self._lock:
+            return {
+                'total_funded': self.total_funded,
+                'total_settled': self.total_settled,
+                'total_refunded': self.total_refunded,
+                'balance': self.total_funded - self.total_settled - self.total_refunded,
+            }
+
     def snapshot(self):
         with self._lock:
-            return {'mandates':[dict(asdict(n),scope=sorted(n.scope),available=n.available) for n in self._nodes.values()], 'events':json.loads(json.dumps(self._events))}
+            return {
+                'mandates': [
+                    dict(
+                        asdict(n),
+                        scope=sorted(n.scope),
+                        spent=n.spent,
+                        revoked=n.revoked,
+                        available=n.available,
+                    )
+                    for n in self._nodes.values()
+                ],
+                'totals': self.totals(),
+                'events': json.loads(json.dumps(self._events)),
+            }

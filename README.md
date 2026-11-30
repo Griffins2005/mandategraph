@@ -1,45 +1,55 @@
 # MandateGraph
 
-Verifiable authority, budget conservation, and execution provenance for recursive delegation. The reference model, the Concordium contract, the API, and the graph are described in `docs/`.
+Verifiable authority, budget conservation, and execution provenance for recursive delegation on Concordium.
 
+## Documentation
+
+- [Formal specification (v2)](docs/spec.md)
 - [Protocol](docs/protocol.md)
 - [Architecture](docs/architecture.md)
 - [Threat model](docs/threat-model.md)
-- [Testnet deployment](docs/deployment.md)
+- [Testnet deployment (v1 snapshot)](docs/deployment.md)
 - [Demo path](docs/demo.md)
 
-The Python reference model needs Python 3.10 or newer and has no third-party dependencies.
+## Smart contract (`contracts/mandate`)
+
+The v2 Rust contract enforces:
+- **Exact accounting:** separate `settled`, `refunded`, and `allocated` fields plus global `getTotals()` so `contract_balance == total_funded - total_settled - total_refunded` holds after every mutation.
+- **Anti-griefing bounds:** `MAX_DEPTH = 8`, `MAX_CHILDREN_PER_MANDATE = 32`, `MIN_MANDATE_BUDGET = 1_000` microCCD, and `MAX_CLAIM_GRACE_MS = 86_400_000` (24h).
+- **Two-phase revocation:** `revoke` halts new delegation immediately while honoring a bounded `claim_grace_ms` settlement window so issuers cannot front-run revocation against earned work.
+- **Cryptographic settlement vouchers:** per-mandate evaluators can sign domain-separated `SettlementVoucher` payloads off-chain; mandate holders submit `settleWithVoucher` and pay their own gas, verified natively on-chain via `host.check_account_signature`.
+- **Self-describing events & views:** embedded `event = "Event"` schema plus `getMandate`, `isAgent`, `isReceiptUsed`, and `getTotals`.
+
+Build the Wasm module and run all 16 invariant/exploit/NRG/golden-voucher/event-replay tests plus the 160-trace stateful differential Wasm fuzzer:
+
+```sh
+cd contracts/mandate
+cargo clippy --all-targets -- -D warnings
+cargo concordium test --out mandate.wasm.v1
+```
+
+## Raw gRPC v2 event indexer & verifier (`indexer/`)
+
+`mandate-indexer` connects directly to Concordium's gRPC v2 endpoint via `concordium-rust-sdk` (no `concordium-client` subprocess, no `schema.bin`, no CLI text scraping). It auto-detects v1 vs v2 instances, decodes binary `ContractEvent` and view bytes, dynamically discovers all init/update/rejected-receive transactions across a finalized block range with zero hardcoded hashes, folds the complete mandate DAG purely from events, and reconciles bit-for-bit against on-chain views:
+
+```sh
+cd indexer
+cargo clippy --all-targets -- -D warnings
+cargo test
+cargo run -- snapshot --contract 13175
+cargo run -- replay --contract 13175 --from-height 51419754 --to-height 51420441
+```
+
+## Python reference model & backend
+
+The Python reference model (`mandategraph.py`) mirrors the v2 protocol semantics (`settled`/`refunded`/`allocated` split, `totals()`, `MAX_DEPTH = 8`, `MAX_CHILDREN_PER_MANDATE = 32`, per-mandate evaluators, and two-phase revocation grace windows). It requires Python 3.10+ with no third-party dependencies:
 
 ```sh
 python3 -m unittest discover -s tests -v
 python3 demo.py
 ```
 
-The Concordium contract is in `contracts/mandate`. Root budgets are the CCD sent at creation. A child mandate reserves part of its parent and does not increase the contract balance. Tests run against the Wasm module:
-
-```sh
-cd contracts/mandate
-cargo concordium test --out mandate.wasm.v1
-```
-
-Testnet deployment uses the public node `grpc.testnet.concordium.com:20000`. Import a wallet export, then run the proof from `contracts/mandate`:
-
-```sh
-concordium-client config account import <file.export> --name owner
-./deploy.sh owner
-./settle.sh owner
-./refund.sh owner
-```
-
-The execution graph reads that contract through the local client:
-
-```sh
-cd frontend
-npm install
-npm run dev
-```
-
-The backend re-reads the same contract, checks the settlement evidence, and refuses a new payment once a mandate is closed:
+The FastAPI backend (`backend/`) reads the deployed testnet contract pinned to a finalized block through `mandate-indexer` over gRPC v2 (with automatic fallback to `concordium-client`), simulates entrypoints via `concordium-client contract invoke`, verifies off-chain deliverable hashes, constructs canonical 124-byte v2 `SettlementVoucher` signing payloads (`backend/app/blockchain/vouchers.py`), and binds workflow roles to real accounts via `backend/accounts.local.json` (copy from `backend/accounts.example.json`):
 
 ```sh
 cd backend
@@ -49,23 +59,17 @@ python3.13 -m venv .venv
 .venv/bin/uvicorn app.main:app --port 8000
 ```
 
-## Invariants
-For every node, spent + allocated <= budget. Each child consumes its entire budget from its parent exactly once; descendants spend within that allocation, not an additional root budget. Child scope and expiry cannot exceed the parent's. All ancestors must remain active. Only the holder can delegate or request settlement; delegation must be enabled. Receipt IDs are unique within this ledger. Amounts are integer microCCD (1 CCD = 1,000,000 microCCD).
+## Frontend dashboard
 
-## Limitations / threat model
-The Python module is an in-memory single-process reference model. Actor strings and evaluator strings there are trusted test fixtures, not authentication. It does not transfer funds or persist state.
+```sh
+cd frontend
+npm install
+npx tsc --noEmit
+npm run dev
+```
 
-The Rust contract authenticates the sender account, holds real CCD, and rolls state back when a call rejects. It still does not check CIS-8004 registry tokens. Agents are an allowlist the instance owner maintains. Settlement is authorized because the configured evaluator account is the sender, not because a separate signature was checked. Evidence is stored as a 32-byte hash and is not recomputed. Rejected calls are not logged. Testnet contract 13175,0 is closed and holds 0 CCD. The deployment record is in `docs/deployment.md`.
+## Testnet deployment status
 
-## Phase 2: Concordium contract acceptance criteria
-- Fund each root with actual testnet CCD; authenticate sender using chain context.
-- Store mandate parent, holder, scope bitmask, budget, allocated, spent, expiry and revocation.
-- Validate ancestry with a bounded maximum depth; use checked integer arithmetic.
-- Implement atomic delegation and payout, signed or sender-authenticated evaluator approvals bound to exact mandate, amount, operation, evidence and nonce.
-- Resolve cancellation/refund and already-earned payment rights explicitly; prevent reentrancy and replay; test failed transfers and rollback.
-- Bind agent registry token ownership and authorized execution account; define behavior on transfers and revocation. Verify identity claims separately when required.
-- Emit events for successful transitions; keep rejected attempts in a separate authenticated off-chain observability log.
-- Deploy to testnet, record contract address and successful transaction hashes; verify through explorer.
-- Add API and React Flow dashboard only after contract invariants pass.
+Testnet contract `13175,0` (`docs/deployment.md`) is the recorded v1 deployment (100 CCD funded, 60 CCD delegated, 50 CCD overspend rejected with code `-15`, 25 CCD settled, 75 CCD refunded, `0 CCD` remaining). It used one testnet account for all roles and pre-dates the v2 contract changes above. Do not rerun `deploy.sh` casually; it funds a new root mandate. For a fresh four-account v2 deployment (dry-run by default), use `contracts/mandate/deploy_v2.sh` and verify via `contracts/mandate/verify_v2.sh`.
 
-Official docs: https://docs.concordium.com/en/mainnet/docs/smart-contracts/guides/quick-start.html and https://docs.concordium.com/en/mainnet/technical-reference/agent-registry/index.html . Do not use mainnet addresses on testnet.
+Official Concordium docs: [Smart Contracts Quick Start](https://docs.concordium.com/en/mainnet/docs/smart-contracts/guides/quick-start.html) and [Agent Registry](https://docs.concordium.com/en/mainnet/technical-reference/agent-registry/index.html). Never use mainnet addresses on testnet.

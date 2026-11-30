@@ -4,9 +4,11 @@ target/
 *.wasm.v1
 *.export
 contracts/mandate/.deploy/
+contracts/mandate/.deploy-v2/
 node_modules/
 frontend/dist/
 .DS_Store
+accounts.local.json
 3N1BvFQw3cHhVxxe3fgAbA3LZtTRMZhx4WhEJpwJjXyG837Gcg.export
 next.md
 starter.md

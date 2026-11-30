@@ -12,7 +12,7 @@ pub enum ContractError {
     ContractSender,
     /// Root creation and agent registration are limited to the instance owner.
     OwnerRequired,
-    /// Sender is neither the mandate holder, its issuer, nor the owner.
+    /// Sender is not authorized for this action on this mandate.
     Unauthorized,
     /// Holder account is not on the owner-maintained agent list.
     UnknownAgent,
@@ -34,21 +34,33 @@ pub enum ContractError {
     InvalidScope,
     /// Amount is zero. Balances are positive integer microCCD.
     InvalidAmount,
-    /// The reservation or payment would make spent + allocated exceed budget.
+    /// Reservation is below MIN_MANDATE_BUDGET (anti-dust protection).
+    BelowMinimumBudget,
+    /// Parent already has MAX_CHILDREN_PER_MANDATE open children.
+    ChildrenLimitExceeded,
+    /// Claim grace window exceeds MAX_CLAIM_GRACE_MS or parent's claim_grace_ms.
+    InvalidClaimGrace,
+    /// The reservation or payment would make settled + refunded + allocated exceed budget.
     BudgetExceeded,
     /// The parent chain is longer than [`crate::MAX_DEPTH`].
     DepthExceeded,
     /// Checked arithmetic failed.
     Overflow,
-    /// Settlement must be submitted by the configured evaluator account.
+    /// Direct settlement must be submitted by the mandate's configured evaluator account.
     EvaluatorRequired,
+    /// Settlement voucher targets a different contract instance.
+    InvalidVoucher,
+    /// Settlement voucher claim deadline has passed.
+    VoucherExpired,
+    /// Evaluator account signature verification failed.
+    InvalidSignature,
     /// This receipt was already used.
     DuplicateReceipt,
     /// Receipt or evidence hash is 32 zero bytes.
     InvalidReceipt,
     /// Mandate is already revoked or closed.
     AlreadyRevoked,
-    /// Close is only valid once the mandate or an ancestor is revoked or expired.
+    /// Close is only valid once the settlement window (including claim grace) has ended.
     NotClosable,
     /// Child reservations are still outstanding. Close those mandates first.
     ChildrenOutstanding,

@@ -1,7 +1,8 @@
 """Distinct roles for one research workflow.
 
-These are separate authorities on the reference ledger. They are not Concordium
-accounts, and they are not CIS-8004 identities.
+These ids are separate authorities on the reference ledger. A Concordium
+account is bound to a role in blockchain.accounts. These ids are not CIS-8004
+identities.
 """
 
 OWNER = "role:owner"

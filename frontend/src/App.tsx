@@ -278,7 +278,7 @@ function WorkflowRun() {
   return (
     <section className="evidence panel">
       <h2>Agent workflow</h2>
-      <p className="lede">Five roles on the reference ledger. Nothing is submitted to Concordium.</p>
+      <p className="lede">Five roles on the reference ledger. A bound account can sign its own call. Nothing is submitted.</p>
       <button className="solid" type="button" onClick={run} disabled={pending}>
         {pending ? "Running…" : "Run research"}
       </button>
@@ -287,16 +287,33 @@ function WorkflowRun() {
         <>
           <p className="verdict ok">
             <strong>
-              {ccd(report.spent)} settled and {ccd(report.refunded)} refunded on the reference ledger.{" "}
-              {report.calls.filter((call) => call.authorized).length} contract calls are ready to sign.
+              {ccd(report.spent)} settled and {ccd(report.refunded)} refunded on the reference ledger.
             </strong>
+            <span>
+              {report.bindings.filter((item) => item.bound).length} of 5 roles are bound to accounts.{" "}
+              {report.calls.filter((call) => call.awaiting_signature).length} calls are awaiting a signature. Nothing
+              was submitted.
+            </span>
           </p>
           {report.calls.map((call, index) => (
             <p key={`${call.entrypoint}-${index}`} className={call.authorized ? "ok" : "blocked"}>
               <strong>
-                {call.signer} {call.authorized ? call.entrypoint : "blocked"}
+                {call.role} {call.authorized ? call.entrypoint : "blocked"}
               </strong>
-              <span>{call.authorized ? "Ready to sign. Nothing was submitted." : call.reason}</span>
+              <span>
+                {call.awaiting_signature ? "Awaiting a signature from this account. Nothing was submitted." : call.reason}
+              </span>
+            </p>
+          ))}
+          {(report.vouchers ?? []).map((item) => (
+            <p key={`voucher-${item.voucher.mandate_id}`} className="ok">
+              <strong>
+                v2 voucher · mandate {item.voucher.mandate_id} · {ccd(item.voucher.cost)}
+              </strong>
+              <span>
+                Evaluator {item.evaluator} signs 124 B payload ({item.signing_bytes_hex.slice(0, 20)}…) for submitter{" "}
+                {item.submitter}. Status: {item.status}.
+              </span>
             </p>
           ))}
           {report.steps.map((step, index) => (
@@ -525,6 +542,12 @@ export function App() {
             {graph ? (
               <span className="pill">{graph.mandates.every((mandate) => mandate.closed) ? "Tree closed" : "Tree open"}</span>
             ) : null}
+            {graph?.source ? (
+              <span className="pill">
+                {graph.source === "grpc-v2-indexer" ? "gRPC v2 indexer" : graph.source}
+                {graph.version ? ` · ${graph.version}` : ""}
+              </span>
+            ) : null}
             <button className="solid" type="button" onClick={refresh} disabled={loading}>
               {loading ? "Reading chain…" : "Refresh"}
             </button>
@@ -536,7 +559,9 @@ export function App() {
         <div className="stage">
           <p className="canvas-note">
             {graph
-              ? `${graph.mandates.length} mandates on contract 13175,0. ${ccd(graph.balance)} still held. Block ${graph.block.slice(0, 8)}.`
+              ? `${graph.mandates.length} mandates on contract 13175,0 (${graph.version ?? "v1"} via ${
+                  graph.source === "grpc-v2-indexer" ? "gRPC v2 indexer" : graph.source ?? "concordium-client"
+                }). ${ccd(graph.balance)} still held. Block ${graph.block.slice(0, 8)}.`
               : loading
                 ? "Reading the contract…"
                 : "No mandates loaded."}

@@ -63,9 +63,54 @@ class TestLedger(unittest.TestCase):
         self.l.revoke('owner', self.r)
         self.assertEqual(self.l.close('owner', child), 35)
         self.assertEqual(self.l.close('owner', self.r), 75)
-        root = next(mandate for mandate in self.l.snapshot()['mandates'] if mandate['id'] == self.r)
+        snap = self.l.snapshot()
+        root = next(mandate for mandate in snap['mandates'] if mandate['id'] == self.r)
         self.assertTrue(root['closed'])
-        self.assertEqual(root['spent'], 100)
+        self.assertEqual(root['settled'], 25)
+        self.assertEqual(root['refunded'], 75)
+        self.assertEqual(root['available'], 0)
+        self.assertEqual(
+            snap['totals'],
+            {'total_funded': 100, 'total_settled': 25, 'total_refunded': 75, 'balance': 0},
+        )
+
+    def test_v2_two_phase_revocation_grace_window(self):
+        root = self.l.create_root('owner', 'a', {'read'}, 100, 100, claim_grace=10)
+        child = self.l.delegate('a', root, 'b', {'read'}, 60, 90, delegable=True)
+        self.l.revoke('owner', root)
+        # Delegation halts immediately on revoke.
+        with self.assertRaises(Rejected):
+            self.l.delegate('b', child, 'c', {'read'}, 10, 80)
+        # Close blocked during grace window.
+        with self.assertRaises(Rejected):
+            self.l.close('owner', child)
+        # Settlement still permitted inside grace window (now = 15 <= 10 + 10).
+        self.now = 15
+        self.l.settle('b', child, 'read', 20, 'grace-rcpt', 'cd' * 32, 'judge')
+        # After grace window (now = 21 > 20), settlement fails and close succeeds.
+        self.now = 21
+        with self.assertRaises(Rejected):
+            self.l.settle('b', child, 'read', 5, 'late-rcpt', 'cd' * 32, 'judge')
+        self.assertEqual(self.l.close('owner', child), 40)
+        self.assertEqual(self.l.close('owner', root), 80)
+
+    def test_v2_fanout_and_min_budget_and_per_mandate_evaluator(self):
+        from mandategraph import MAX_CHILDREN_PER_MANDATE, MIN_MANDATE_BUDGET
+
+        strict = Ledger('owner', 'judge', ['a', 'b'], lambda: self.now, min_budget=MIN_MANDATE_BUDGET)
+        with self.assertRaises(Rejected):
+            strict.create_root('owner', 'a', {'read'}, 999, 100)
+        root = strict.create_root('owner', 'a', {'read'}, 100_000, 100, evaluator='judge-2')
+        for _ in range(MAX_CHILDREN_PER_MANDATE):
+            strict.delegate('a', root, 'b', {'read'}, 1_000, 90)
+        with self.assertRaises(Rejected) as caught:
+            strict.delegate('a', root, 'b', {'read'}, 1_000, 90)
+        self.assertEqual(str(caught.exception), 'too many children')
+        # Child inherited 'judge-2', so default 'judge' cannot settle it.
+        child_id = strict.snapshot()['mandates'][1]['id']
+        with self.assertRaises(Rejected):
+            strict.settle('b', child_id, 'read', 1_000, 'r1', 'ef' * 32, 'judge')
+        strict.settle('b', child_id, 'read', 1_000, 'r1', 'ef' * 32, 'judge-2')
 
     def test_failed_request_unchanged(self):
         before=self.l.snapshot()

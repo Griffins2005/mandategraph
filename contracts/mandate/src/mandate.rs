@@ -4,35 +4,52 @@ use concordium_std::*;
 /// Longest parent chain, counting the node itself. Root depth is 1.
 pub const MAX_DEPTH: u8 = 8;
 
+/// Maximum open direct children per mandate. Caps worst-case close work to
+/// defeat 1-microCCD fan-out refund griefing.
+pub const MAX_CHILDREN_PER_MANDATE: u16 = 32;
+
+/// Minimum budget for any root or child mandate (0.001 CCD).
+pub const MIN_MANDATE_BUDGET: u64 = 1_000;
+
+/// Maximum post-revocation claim grace window (24 hours).
+pub const MAX_CLAIM_GRACE_MS: u64 = 86_400_000;
+
 pub const SCOPE_READ: u32 = 1 << 0;
 pub const SCOPE_ANALYZE: u32 = 1 << 1;
 
 /// One funded authority node.
 ///
-/// `budget`, `spent`, and `allocated` are microCCD. A child does not bring its
-/// own CCD: its `budget` is added to the parent's `allocated` at creation.
-/// `spent + allocated <= budget` is checked on every mutation.
+/// `budget`, `settled`, `refunded`, and `allocated` are integer microCCD.
+/// A child does not bring its own CCD: its `budget` is added to the parent's
+/// `allocated` at creation. `settled` tracks actual payouts to workers;
+/// `refunded` tracks CCD returned to the owner when a root closes.
+/// `settled + refunded + allocated <= budget` holds on every mutation.
 #[derive(Debug, Serial, Deserial, Clone, Copy, SchemaType, PartialEq, Eq)]
 pub struct Mandate {
     pub parent: Option<u64>,
     pub issuer: AccountAddress,
     pub holder: AccountAddress,
+    pub evaluator: AccountAddress,
     pub scope: u32,
     pub budget: u64,
-    pub spent: u64,
+    pub settled: u64,
+    pub refunded: u64,
     pub allocated: u64,
+    pub active_children: u16,
     pub expires: Timestamp,
+    pub claim_grace_ms: u64,
+    pub revoked_at: Option<Timestamp>,
     pub delegable: bool,
-    pub revoked: bool,
     pub closed: bool,
 }
 
 impl Mandate {
-    /// Unreserved, unpaid balance. This is the only portion a new child or a
-    /// settlement may consume.
+    /// Unreserved, unpaid, unrefunded balance. This is the only portion a new
+    /// child or a settlement may consume.
     pub fn available(self) -> Result<u64, ContractError> {
         self.budget
-            .checked_sub(self.spent)
+            .checked_sub(self.settled)
+            .and_then(|rest| rest.checked_sub(self.refunded))
             .and_then(|rest| rest.checked_sub(self.allocated))
             .ok_or(ContractError::Overflow)
     }
@@ -41,9 +58,12 @@ impl Mandate {
 #[derive(Serial, DeserialWithState)]
 pub struct State {
     pub owner: AccountAddress,
-    pub evaluator: AccountAddress,
+    pub default_evaluator: AccountAddress,
     /// Next id to assign. Starts at 1. Ids are never reused.
     pub next_id: u64,
+    pub total_funded: u64,
+    pub total_settled: u64,
+    pub total_refunded: u64,
     pub mandates: StateMap<u64, Mandate>,
     pub agents: StateSet<AccountAddress>,
     pub receipts: StateSet<[u8; 32]>,
@@ -54,7 +74,19 @@ pub struct InitParams {
     pub evaluator: AccountAddress,
 }
 
-#[derive(Debug, Serial, SchemaType)]
+/// Global conservation summary returned by `getTotals`.
+#[derive(Debug, Serial, Deserial, Clone, Copy, SchemaType, PartialEq, Eq)]
+pub struct Totals {
+    pub owner: AccountAddress,
+    pub default_evaluator: AccountAddress,
+    pub mandate_count: u64,
+    pub total_funded: u64,
+    pub total_settled: u64,
+    pub total_refunded: u64,
+    pub balance: u64,
+}
+
+#[derive(Debug, Serial, Deserial, SchemaType, PartialEq, Eq)]
 pub enum Event {
     AgentRegistered {
         agent: AccountAddress,
@@ -64,9 +96,11 @@ pub enum Event {
         parent: Option<u64>,
         issuer: AccountAddress,
         holder: AccountAddress,
+        evaluator: AccountAddress,
         scope: u32,
         budget: u64,
         expires: Timestamp,
+        claim_grace_ms: u64,
         delegable: bool,
     },
     Settled {
@@ -76,10 +110,12 @@ pub enum Event {
         receipt: [u8; 32],
         evidence: [u8; 32],
         evaluator: AccountAddress,
+        via_voucher: bool,
     },
     Revoked {
         id: u64,
         actor: AccountAddress,
+        revoked_at: Timestamp,
     },
     Closed {
         id: u64,
@@ -118,12 +154,27 @@ pub(crate) fn with_mandate(
         .mandates
         .get_mut(&id)
         .ok_or(ContractError::UnknownMandate)?;
-    update(&mut *node)
+    update(&mut node)
 }
 
-/// Walk to the root. Every node on the path must be open and unexpired.
-/// The returned depth counts this node and its ancestors.
-pub(crate) fn require_active(
+/// True when `node` cannot settle at `now` because it is closed, expired, or
+/// revoked past its `claim_grace_ms` window.
+pub(crate) fn settlement_ended(node: &Mandate, now: Timestamp) -> bool {
+    if node.closed || node.expires <= now {
+        return true;
+    }
+    if let Some(revoked_at) = node.revoked_at {
+        let grace_end = revoked_at.millis.saturating_add(node.claim_grace_ms);
+        if now.millis >= grace_end {
+            return true;
+        }
+    }
+    false
+}
+
+/// Walk to the root for delegation. Every node on the path must be open,
+/// strictly unrevoked, and unexpired. Revocation halts new delegation immediately.
+pub(crate) fn require_delegation_active(
     state: &State,
     id: u64,
     now: Timestamp,
@@ -132,7 +183,7 @@ pub(crate) fn require_active(
     let mut depth = 0u8;
     loop {
         let node = load(state, current)?;
-        if node.closed || node.revoked || node.expires <= now {
+        if node.closed || node.revoked_at.is_some() || node.expires <= now {
             return Err(ContractError::Inactive);
         }
         depth = depth.checked_add(1).ok_or(ContractError::DepthExceeded)?;
@@ -151,19 +202,19 @@ pub(crate) fn require_active(
     }
 }
 
-/// True when this mandate or an ancestor is revoked, closed, or expired.
-pub(crate) fn chain_is_inactive(
+/// Walk to the root for settlement. Every node on the path must be open,
+/// unexpired, and if revoked, still within its bounded `claim_grace_ms` window.
+pub(crate) fn require_settlement_active(
     state: &State,
     id: u64,
     now: Timestamp,
-) -> Result<bool, ContractError> {
+) -> Result<Active, ContractError> {
     let mut current = id;
     let mut depth = 0u8;
-    let mut inactive = false;
     loop {
         let node = load(state, current)?;
-        if node.closed || node.revoked || node.expires <= now {
-            inactive = true;
+        if settlement_ended(&node, now) {
+            return Err(ContractError::Inactive);
         }
         depth = depth.checked_add(1).ok_or(ContractError::DepthExceeded)?;
         if depth > MAX_DEPTH {
@@ -171,7 +222,38 @@ pub(crate) fn chain_is_inactive(
         }
         match node.parent {
             Some(parent) => current = parent,
-            None => return Ok(inactive),
+            None => {
+                return Ok(Active {
+                    mandate: load(state, id)?,
+                    depth,
+                });
+            }
+        }
+    }
+}
+
+/// True when the settlement window has closed on this mandate or any ancestor.
+/// Exact negation of `require_settlement_active` for valid chains.
+pub(crate) fn chain_allows_close(
+    state: &State,
+    id: u64,
+    now: Timestamp,
+) -> Result<bool, ContractError> {
+    let mut current = id;
+    let mut depth = 0u8;
+    let mut ended = false;
+    loop {
+        let node = load(state, current)?;
+        if settlement_ended(&node, now) {
+            ended = true;
+        }
+        depth = depth.checked_add(1).ok_or(ContractError::DepthExceeded)?;
+        if depth > MAX_DEPTH {
+            return Err(ContractError::DepthExceeded);
+        }
+        match node.parent {
+            Some(parent) => current = parent,
+            None => return Ok(ended),
         }
     }
 }

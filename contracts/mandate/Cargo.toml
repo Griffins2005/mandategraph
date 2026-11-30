@@ -13,3 +13,4 @@ concordium-std = "11.0"
 
 [dev-dependencies]
 concordium-smart-contract-testing = "5.0"
+ed25519-dalek = "2.2"

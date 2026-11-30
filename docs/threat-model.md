@@ -1,30 +1,22 @@
 # Threat model
 
-The contract trusts the Concordium account that signs the transaction. It does not trust a name inside the parameter.
+The contract trusts Concordium account authentication—either transaction sender authentication (`ctx.sender()`) or native on-chain account signature verification (`host.check_account_signature`). It never trusts an unauthenticated actor string inside a parameter.
 
-## Enforced on chain
+## Enforced on chain (`contracts/mandate` v2)
 
-- The owner is the only account that can register an agent or fund a root.
-- The parent holder is the only account that can delegate.
-- The configured evaluator is the only account that can settle. Naming the evaluator in a parameter is not enough.
-- A child cannot widen scope or extend expiry.
-- A child budget cannot exceed the parent's available balance, and the reservation is atomic.
-- A receipt cannot be reused. A zero receipt or zero evidence is rejected.
-- A revoked, closed, or expired ancestor blocks new delegation and settlement.
-- Close refuses a mandate that still has reserved children, and refuses an active mandate.
-- Integer overflow fails the call. A failed CCD transfer fails the call, so `spent` does not increase.
-- Depth is capped at 8.
+- **Role authentication:** Only `owner` may register agents or fund roots. Only the parent `holder` may delegate. Only `mandate.evaluator` may call `settle` directly, or sign a domain-separated `SettlementVoucher` claimed by `mandate.holder` / `mandate.evaluator` via `settleWithVoucher`.
+- **Authority monotonicity:** A child cannot widen `scope`, extend `expires`, extend `claim_grace_ms`, or exceed `MAX_DEPTH` (8).
+- **Atomic budget conservation:** A child budget cannot exceed the parent's available balance. `settled`, `refunded`, and `allocated` are tracked separately so `settled + refunded + allocated <= budget` and `contract_balance == total_funded - total_settled - total_refunded` hold after every transition.
+- **Anti-griefing bounds:** `MIN_MANDATE_BUDGET` (1,000 microCCD) and `MAX_CHILDREN_PER_MANDATE` (32) prevent 1-microCCD fan-out spam from locking an owner's refund behind unbounded close gas.
+- **Anti-front-run revocation:** `revoke` halts new delegation immediately while honoring a bounded `claim_grace_ms` (at most 24 hours) so an issuer cannot front-run `revoke` to avoid paying for already-completed work. `close` stays locked until the claim window ends.
+- **Replay protection:** Every 32-byte receipt is single-use and non-zero. Signed vouchers additionally bind `VOUCHER_DOMAIN`, `ctx.self_address()`, and `claim_deadline` to block cross-contract and stale-voucher replay.
+- **Atomic rollback & reentrancy prevention:** Contract senders are rejected (`ContractSender`). Checked arithmetic fails on overflow. A failed CCD transfer aborts the entire transaction and rolls back `settled`, `total_settled`, and `receipts`.
+- **Machine-checked verification:** `tests/invariants.rs` verifies all exploit defenses, event-stream DAG reconciliation, and worst-case NRG bounds (`< 5,000` NRG per call at depth 8). `tests/stateful_fuzz.rs` runs 160 randomized multi-actor traces (7,200+ Wasm mutations) differentially against an independent oracle and asserts full reclamation to `0 CCD`.
 
 ## Accepted limits
 
-Agents are an allowlist the owner maintains. The contract does not read CIS-8004 registry tokens, so a registered account is not a verified identity.
-
-Evidence is the 32 bytes submitted with `settle`. The contract stores them and does not recompute a hash of an off-chain artifact.
-
-Rejected calls are not written into contract events. The rejection is the chain transaction itself. The page keeps those hashes in a recorded list.
-
-The deployed module was not a verifiable build, and the event schema is not embedded, so explorers show `settle` events as raw bytes. The transaction parameter still contains the receipt, evidence, cost, and mandate id.
-
-The demo uses one account for owner, evaluator, and holder. The rules still check those roles separately. A second account would be required to show them as different parties.
-
-Previews in the API and on the page do not move CCD. Signing remains in `concordium-client`.
+- **Identity:** Agents are an allowlist maintained by the instance owner. The contract does not yet check CIS-8004 registry tokens, so a registered account is an authorized key rather than a verified real-world identity.
+- **Evaluator trust:** Evidence is stored as a 32-byte hash and is not recomputed on-chain. A compromised or colluding evaluator can still sign a settlement for a bad deliverable within the mandate's budget and scope.
+- **Rejected attempts:** Rejected calls roll back and do not emit contract events; the chain transaction itself is the rejection record.
+- **Deployed v1 instance vs. v2 source:** Testnet contract `13175,0` was deployed from the v1 contract (single global evaluator, `spent` combining settlement and refund, no embedded event schema, single testnet account for all roles) and is closed at `0 CCD`. The v2 contract in `contracts/mandate/src/` adds split `settled`/`refunded`, anti-griefing bounds, two-phase revocation, per-mandate evaluators with `settleWithVoucher`, embedded `event = "Event"` schema, and read views; deploying v2 requires a fresh verifiable build and multi-account testnet run.
+- **Previews:** API previews and dashboard simulations (`concordium-client contract invoke`) never submit transactions and do not reserve funds.

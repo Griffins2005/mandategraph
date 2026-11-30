@@ -1,835 +1,318 @@
-# **Research: Trust infrastructure for the autonomous agent economy**
-
-## **1. The first major discovery — we are not entering an empty market**
-
-Several of the ideas we discussed are already being developed, standardized or commercialized. This is important because it eliminates a number of superficially attractive hackathon projects.
-
-Most notably, **ERC-8183**, proposed on February 25, 2026, already defines a commercial transaction lifecycle between agents, including escrow, work submission, independent evaluation and conditional settlement.&#x20;
-
-[image](https://www.google.com/s2/favicons?domain=https://eips.ethereum.org\&sz=32)
-
-Ethereum Improvement Proposals+1
-
-
-
-Virtuals' Agent Commerce Protocol goes further by providing infrastructure where agents can discover service providers, negotiate jobs, establish agreements and release escrowed funds following evaluation.&#x20;
-
-[image](https://www.google.com/s2/favicons?domain=https://agentcommerceprotocol.ai\&sz=32)
-
-Agent Commerce Protocol
-
-
-
-There are also emerging Internet-Drafts addressing machine-verifiable delivery, dispute resolution, subcontracting liability and portable reputation.
-
-This means our original proposal, if implemented generically, would risk becoming a smaller version of existing infrastructure.
-
-## **2. Mapping the existing ecosystem**
-
-## **The autonomous commerce stack**
-
-Existing protocols and products address different layers of economic cooperation.
-
-**Identity and discovery**
-
-ERC-8004 · CIS-8004
-
-Who is the agent?
-
-**Authority and consent**
-
-AP2 · Nevermined
-
-What is the agent allowed to do?
-
-**Commerce and agreements**
-
-ACP · ERC-8183 · PACT
-
-What has been agreed upon?
-
-**Payments and settlement**
-
-x402 · Nevermined
-
-How does value change hands?
-
-**Performance verification**
-
-VCAP · Independent evaluators
-
-Was the work completed?
-
-**Disputes and remedies**
-
-Kleros · PACT
-
-What happens when something goes wrong?
-
-### **Competitor and protocol analysis**
-
-| Infrastructure      | What it already solves                                | Remaining question                                     |
-| ------------------- | ----------------------------------------------------- | ------------------------------------------------------ |
-| Concordium CIS-8004 | Verifiable agent ownership and identity               | Does ownership establish competence?                   |
-| ERC-8004            | Identity, reputation and validation interfaces        | Can behavioral evidence be trusted?                    |
-| x402                | Agent-native HTTP payments                            | Was the purchased service satisfactory?                |
-| Nevermined          | Delegated spending, pricing and settlement            | What happens across chains of subcontractors?          |
-| ERC-8183            | Job escrow and evaluator-based settlement             | Who verifies the evaluator?                            |
-| Virtuals ACP        | Agent-to-agent commercial workflows                   | How reliable are complex, multi-agent deliverables?    |
-| VCAP                | Evidence-based work verification and settlement       | How do we verify subjective work economically?         |
-| PACT                | Contracts, liability, subcontracting and verification | How well does it perform under adversarial conditions? |
-| Kleros AI           | Escrow, verification and dispute infrastructure       | Can disputes be resolved cheaply at machine speed?     |
-
-Sources:&#x20;
-
-[image](https://www.google.com/s2/favicons?domain=https://proposals.concordium.com\&sz=32)
-
-Interoperability Specifications+6
-
-
-
-These are gaps or open questions suggested by the reviewed architectures, not proof that the respective platforms have no solutions for them.
-
-One particularly important finding is that PACT, an emerging contract-layer proposal, already considers many of the components we previously brainstormed, including verification tiers, escrow, fraud challenges and subcontracting liability.&#x20;
-
-[image](https://www.google.com/s2/favicons?domain=https://mirrors.nic.funet.fi\&sz=32)
-
-mirrors.nic.funet.fi
-
-
-
-Simply combining those components would not be sufficient differentiation.
-
-## **3. Where the more interesting problems exist**
-
-After reviewing the ecosystem, I would shift our attention away from individual transactions and toward the problems that emerge when autonomous agents operate as a network.
-
-### **A. Invisible subcontracting and cascading liability**
-
-Imagine a business hires an AI research agent. That agent hires a data collection agent, which hires two other agents for document extraction and validation.
-
-A hypothetical autonomous service supply chain. A single unreliable subcontractor can compromise the final deliverable.
-
-The business may not even know that the downstream agents exist.
-
-If the final report contains fabricated information, who is responsible? Who received payment? Which agent introduced the error? Did the primary contractor violate the original agreement by outsourcing the work?
-
-This resembles traditional supply-chain management, but at software execution speeds.
-
-A September 2026 analysis by Mayer Brown identifies accountability, subcontracting transparency and oversight as emerging concerns in agentic AI supply chains. AWS also documents cascading failures and circular delegation as multi-agent architectural risks.&#x20;
-
-[image](https://www.google.com/s2/favicons?domain=https://www.mayerbrown.com\&sz=32)
-
-Mayer Brown+1
-
-
-
-**Product opportunity:** Verifiable agent supply-chain governance, where permissions, budgets, payments and evidence remain traceable across subcontracting relationships.
-
-### **B. Fraudulent reputation and artificial trust**
-
-Consider an agent marketplace with thousands of registered agents.
-
-An operator creates multiple agents that repeatedly transact with one another and leave positive feedback. These transactions create the appearance of economic activity and reliability.
-
-A legitimate buyer then selects one of these agents because of its seemingly excellent reputation.
-
-The problem is that:
-
-- A registered identity does not prove independence.
-- A completed payment does not prove satisfactory delivery.
-- Positive feedback does not prove an honest relationship.
-- Ten agents could represent one economic actor.
-
-ERC-8004 provides mechanisms for collecting reputation signals, while emerging research such as LEGIT examines credentialing and Sybil-resistant reputation economics.&#x20;
-
-[image](https://www.google.com/s2/favicons?domain=https://ercs.ethereum.org\&sz=32)
-
-Ethereum Improvement Proposals+1
-
-
-
-**Product opportunity:** An agent counterparty risk engine that detects suspicious reputation patterns, wash transactions, related-account activity and potentially coordinated fraud.
-
-Concordium's verified ownership infrastructure could help identify some relationships, although it would not automatically expose every account belonging to the same person. Its privacy model deliberately restricts such linkage.&#x20;
-
-[image](https://www.google.com/s2/favicons?domain=https://docs.concordium.com\&sz=32)
-
-Concordium documentation
-
-
-
-### **C. The evaluator problem**
-
-Existing commercial protocols can appoint an evaluator to determine whether an agent successfully completed a job.
-
-But introducing an evaluator simply creates another trust problem.
-
-What happens when the evaluator is biased, incompetent, compromised, colluding with the seller or manipulated by the submitted content?
-
-This is where your AI debate and scalable oversight research becomes particularly relevant. You have already investigated alternative methods for evaluating AI outputs rather than relying entirely on a single judge.
-
-**Product opportunity:** Adversarially robust evaluation infrastructure for commercial AI-agent transactions, combining deterministic tests, independent evaluators, evidence-based challenges and conditional settlement.
-
-The distinction is that we would not build another escrow protocol. We would improve the reliability of the decision that determines whether escrowed funds should be released.
-
-### **D. Financial contagion between agents**
-
-As agents increasingly hire other agents, they may become economically interconnected.
-
-Suppose an agent accepts a contract, commits resources and hires five subcontractors. Its client subsequently rejects its work.
-
-Can the agent still pay the subcontractors? What happens if several other agents depend on its outstanding payments?
-
-This introduces familiar economic problems:
-
-- Counterparty exposure.
-- Liquidity shortages.
-- Overcommitment.
-- Correlated failures.
-- Cascading financial losses.
-
-Emerging research is already exploring credit risk, dynamic transaction limits and insurance for autonomous agents.&#x20;
-
-[image](https://www.google.com/s2/favicons?domain=https://papers.ssrn.com\&sz=32)
-
-SSRN+1
-
-
-
-**Product opportunity:** Real-time risk monitoring and exposure management for autonomous agent networks.
-
-This is intellectually interesting, but it depends more heavily on a mature agent economy with sufficient transaction activity. That makes immediate customer validation difficult.
-
-## **4. Evaluating the opportunities**
-
-I would assess the projects using six criteria: problem severity, differentiation, Concordium integration, technical depth, hackathon feasibility and commercial potential.
-
-The following scores are my qualitative assessments, not measured market data or official judging scores.
-
-### **Opportunity assessment**
-
-Agent supply-chain governance
-
-8.7/10
-
-Adversarially robust settlement
-
-8.5/10
-
-Agent reputation fraud detection
-
-8.2/10
-
-Agent financial risk management
-
-7.8/10
-
-Generic agent governance
-
-7.3/10
-
-Agent marketplace
-
-6.5/10
-
-Autonomous civilization simulation
-
-6.2/10
-
-| Project                    | Main weakness                                                         |
-| -------------------------- | --------------------------------------------------------------------- |
-| Supply-chain governance    | Existing delegation standards and competing enterprise infrastructure |
-| Robust settlement          | Subjective evaluation remains fundamentally imperfect                 |
-| Reputation fraud detection | Limited real-world transaction data and privacy restrictions          |
-| Financial risk management  | Market may be too immature                                            |
-| Generic governance         | Crowded ecosystem                                                     |
-| Marketplace                | Difficult differentiation and network effects                         |
-| Civilization simulation    | Unclear paying customer                                               |
-
-The strongest direction to investigate further is agent supply-chain governance, potentially incorporating robust evaluation as one component.
-
-# **5. Proposed project: Agent economic supply-chain infrastructure**
-
-Working name: **MandateGraph**
-
-*Verifiable authority, financial accountability and execution provenance across autonomous agent networks.*
-
-## **The problem**
-
-When organizations delegate work to AI agents, they can define permissions, spending limits and expected outcomes for the primary agent.
-
-However, when that agent independently delegates work to other agents, maintaining control becomes considerably harder.
-
-Existing approaches to delegated authorization include OAuth token exchange, Macaroons, Biscuit and UCAN. Several recent Internet-Drafts specifically address recursive AI-agent delegation, including a gap analysis published on November 25, 2026.&#x20;
-
-[image](https://www.google.com/s2/favicons?domain=https://datatracker.ietf.org\&sz=32)
-
-IETF Datatracker+2
-
-
-
-Therefore, we should not claim to have invented recursive authorization.
-
-Our proposed differentiation would be connecting delegated authorization with **economic commitments, verified ownership, payment settlement and failure attribution** in one observable workflow.
-
-## **The solution**
-
-Every autonomous task receives a verifiable mandate that specifies:
-
-- Who authorized the task.
-- Which agent is responsible.
-- The permitted actions.
-- The available budget.
-- Whether subcontracting is permitted.
-- Which credentials counterparties must possess.
-- The required completion evidence.
-- The expiration and revocation conditions.
-
-When the primary agent hires another agent, that authorization must be inherited without expanding beyond the original mandate.
-
-Most importantly, budgets must be conserved across the entire network, not merely checked independently for each agent.
-
-## **6. How it would actually work**
-
-Consider a company commissioning a supply-chain risk report with a 100 CCD budget for a testnet demonstration.
-
-### **Interactive concept demonstration**
-
-Select a scenario to see how MandateGraph would respond.
-
-Normal execution
-
-Budget violation
-
-Unverified agent
-
-Authority escalation
-
-Invalid deliverable
-
-**Affected settlement withheld**
-
-The submitted evidence fails the agreed acceptance tests. Conditional payment is withheld.
-
-Illustrative behavior of the proposed system, not a running blockchain implementation.
-
-The customer gets something more valuable than an ordinary transaction receipt: a verifiable record of how its original instructions propagated throughout the network.
-
-## **7. The technical foundation**
-
-There are four core properties worth implementing.
-
-### **Authority conservation**
-
-A child agent cannot receive permissions that its parent agent does not possess.
-
-\\[ P\_{\text{child}}\subseteq P\_{\text{parent}} \\]
-
-### **Budget conservation**
-
-The total amount already spent or reserved for outstanding commitments cannot exceed the authorized budget.
-
-\\[ S\_{\text{parent}}+\sum\_{i=1}^{n}R_i \leq B\_{\text{parent}} \\]
-
-Where:
-
-- \\(S\\) is settled expenditure.
-- \\(R_i\\) is an outstanding reserved commitment.
-- \\(B\\) is the authorized budget.
-
-Nested commitments must be accounted for without double-counting.
-
-### **Identity binding**
-
-Every delegated mandate is associated with a verifiable agent identity and signed by an authorized issuer.
-
-### **Execution provenance**
-
-Each delegated task produces a signed record linking its parent mandate, agent identity, execution evidence, verification result and settlement transaction.
-
-This makes it possible to reconstruct what happened when a distributed workflow fails, although establishing actual causation or legal liability would require additional evidence.
-
-## **8. System architecture**
-
-### **Technology selection**
-
-| Component             | Proposed technology                                      |
-| --------------------- | -------------------------------------------------------- |
-| Frontend              | React, TypeScript                                        |
-| Network visualization | React Flow                                               |
-| Backend               | FastAPI                                                  |
-| Smart contracts       | Rust, Concordium SDK                                     |
-| Agent identity        | CIS-8004                                                 |
-| Payments              | Concordium x402                                          |
-| Agent communication   | A2A / MCP                                                |
-| Off-chain records     | PostgreSQL                                               |
-| Agent reasoning       | LLM APIs                                                 |
-| Verification          | Deterministic policy engine and task-specific evaluators |
-| Testing               | Pytest, Rust contract tests                              |
-
-Concordium provides documented support for Rust smart contracts, registry integrations and x402 settlement, so the foundational technology exists.&#x20;
-
-[image](https://www.google.com/s2/favicons?domain=https://docs.concordium.com\&sz=32)
-
-Concordium documentation+2
-
-
-
-One technical issue requiring validation is how to enforce shared budget reservations atomically with the chosen payment flow. An ordinary x402 payment cannot simply be assumed to support escrow or custom mandate conditions.
-
-## **9. Why Concordium specifically?**
-
-This question should remain central to every architectural decision.
-
-| Conventional infrastructure           | Proposed Concordium integration             |
-| ------------------------------------- | ------------------------------------------- |
-| Organization-specific account records | Portable, verifiable agent ownership        |
-| Internal permission database          | Shared mandate commitments                  |
-| Private transaction logs              | Independently verifiable settlement records |
-| Centralized audit administrator       | Cross-organization verification             |
-| Disclosure of identity documents      | Selective credential proofs                 |
-
-Concordium is most valuable when agents operate across independent organizations that cannot rely on a common database or administrator.
-
-It is much less compelling when all the agents are controlled by a single organization.
-
-The hackathon's published judging considerations include meaningful use of Concordium technology, end-to-end functionality, practical problems and a credible route to mainnet adoption. This proposed direction addresses those considerations directly.&#x20;
-
-[image](https://www.google.com/s2/favicons?domain=https://www.concordium.com\&sz=32)
-
-concordium.com
-
-
-
-## **10. Who would pay for this?**
-
-| Potential customer           | Value proposition                                        |
-| ---------------------------- | -------------------------------------------------------- |
-| Enterprise AI platforms      | Govern external agent delegation                         |
-| Agent marketplaces           | Reduce unauthorized transactions and commercial disputes |
-| Financial institutions       | Maintain control over agent spending                     |
-| Procurement platforms        | Verify subcontractors and trace expenditure              |
-| AI infrastructure developers | Integrate reusable economic governance                   |
-| Auditors and insurers        | Obtain verifiable execution and risk evidence            |
-
-The initial customer should probably be **developers of agent marketplaces and cross-organization agent workflows**, rather than large enterprises directly.
-
-Large enterprises already have substantial identity, financial and governance infrastructure. Selling them a replacement would be difficult. Providing developers with missing cross-organizational capabilities through an SDK is a more plausible entry point.
-
-A potential business model would be an open-source mandate verification SDK with paid hosted policy management, monitoring, analytics and enterprise integrations.
-
-That remains a hypothesis requiring customer interviews.
-
-## **11. What we should build for the hackathon**
-
-We have approximately 11 days until submission. Building the entire proposed infrastructure would be a mistake.
-
-The MVP should demonstrate five things exceptionally well:
-
-1. A verified owner creates a mandate for an autonomous agent.
-2. That agent hires other independently registered agents using restricted child mandates.
-3. Unauthorized spending and permission escalation are rejected.
-4. Authorized service transactions execute on Concordium testnet.
-5. A dashboard reconstructs the entire economic execution graph, including blocked actions and transaction receipts.
-
-A single compelling demonstration would be better than ten incomplete integrations.
-
-### **What we should measure**
-
-| Metric                             | Proposed evaluation                                       |
-| ---------------------------------- | --------------------------------------------------------- |
-| Unauthorized transaction rejection | Percentage of invalid transactions blocked                |
-| False rejection rate               | Percentage of legitimate transactions incorrectly blocked |
-| Budget integrity                   | Number of budget conservation violations                  |
-| Trace completeness                 | Percentage of executed actions linked to valid mandates   |
-| Verification latency               | Time required to authorize an action                      |
-| Settlement overhead                | Additional transaction and verification cost              |
-| Revocation effectiveness           | Whether revoked mandates can still authorize new actions  |
-
-We could reuse architectural ideas from ORCA for policy enforcement, your AI debate research for evaluating subjective deliverables, and your Town Simulator for generating experimental multi-agent environments.
-
-That would give us a coherent foundation rather than starting three separate projects again.
-
-## **12. Research conclusion and remaining uncertainties**
-
-I would advance **two finalists** rather than declare the winning idea now.
-
-|                             | MandateGraph                                        | Robust settlement infrastructure           |
-| --------------------------- | --------------------------------------------------- | ------------------------------------------ |
-| Core problem                | Agents lose accountability across delegation chains | Evaluators cannot always be trusted        |
-| Primary discipline          | Distributed systems and economic governance         | AI safety and mechanism design             |
-| Main technical contribution | Conserved budgets and verifiable execution graphs   | Adversarially robust commercial evaluation |
-| Concordium fit              | Strong                                              | Strong                                     |
-| Immediate customer          | Agent infrastructure developers                     | Agent marketplaces                         |
-| Major risk                  | Overlap with existing authorization standards       | Difficulty establishing ground truth       |
-
-My current preference is MandateGraph because its central guarantees can be tested more objectively, its use of Concordium is natural, and the demonstration is feasible within the remaining hackathon window.
-
-However, the research has **not established an uncontested market gap**. I have identified substantial competing work, but have not audited their implementations, interviewed potential customers, or tested Concordium's testnet integration.
-
-The next investigative step is a direct comparison against the closest implementations, particularly PACT, AP2, Nevermined and existing agent delegation frameworks. We should determine whether our proposed economic execution graph offers a concrete capability they lack.
-
-The objective is not to invent a new protocol merely because we can. It is to identify a useful guarantee that existing systems cannot reliably provide, then build and demonstrate it.
-
-
-..... 
-# **MandateGraph — Development kickoff**
-
-**Verifiable authority and financial accountability across autonomous agent networks.**
-
-We are building a governance protocol that allows independently owned AI agents to delegate work, allocate funds, purchase services and verify execution without losing the constraints imposed by their original owner.
-
-This is an infrastructure project, not a chatbot, marketplace or simulation game.
-
-Our primary technical contribution will be enforcing **authority conservation, budget conservation and execution provenance across recursive agent delegation.**
-
-## **1. Locking down the MVP**
-
-For the December 9 hackathon submission, we should build one complete economic workflow with real Concordium testnet transactions.
-
-| Component                        | Priority |
-| -------------------------------- | -------- |
-| Mandate creation and management  | P0       |
-| Recursive agent delegation       | P0       |
-| Permission and scope enforcement | P0       |
-| Atomic budget reservation        | P0       |
-| Concordium smart contract        | P0       |
-| Verified agent registration      | P0       |
-| Conditional payment settlement   | P0       |
-| Interactive execution graph      | P0       |
-| Revocation and expiration        | P0       |
-| x402 payment integration         | P1       |
-| Independent AI evaluators        | P1       |
-| Behavioral reputation            | P2       |
-| Financial risk prediction        | P2       |
-| Decentralized dispute resolution | P2       |
-
-P0 is mandatory, P1 is conditional on completing the core infrastructure, and P2 is outside the initial hackathon scope.
-
-We should build the protocol first and the visual interface second. A beautiful dashboard displaying simulated transactions will not demonstrate the guarantees we are claiming.
-
-## **2. Initial implementation — Phase 1**
-
-I have created the first working local implementation of MandateGraph's core protocol and executed its test suite.
-
-Automated tests
-
-# **13/13**
-
-All passed
-
-Dependencies
-
-# **0**
-
-Python standard library
-
-Testnet deployment
-
-# **Pending**
-
-Phase 2
-
-The initial implementation supports recursive delegation, budget reservations, permission enforcement, expiration, revocation, simulated settlement, replay protection and hash-linked execution records.
-
-| Test                                      | Result |
-| ----------------------------------------- | ------ |
-| Nested budget conservation                | Passed |
-| Concurrent budget reservations            | Passed |
-| Permission escalation prevention          | Passed |
-| Expiration escalation prevention          | Passed |
-| Unknown agent rejection                   | Passed |
-| Unauthorized actor rejection              | Passed |
-| Ancestor revocation enforcement           | Passed |
-| Expired mandate rejection                 | Passed |
-| Settlement replay prevention              | Passed |
-| Invalid financial amounts                 | Passed |
-| Restricted delegation enforcement         | Passed |
-| Evaluator approval requirement            | Passed |
-| State preservation after rejected request | Passed |
-
-This is a local reference model, not yet a secure blockchain implementation. Agent identities and evaluator approvals are currently simulated.
-
-Download MandateGraph — starter code
-
-View the technical README
-
-## **3. Project repository structure**
-
-This is the target structure as we develop the complete system. The downloadable starter currently contains the reference model, demo, tests and README.
+# **MandateGraph — Updated repository audit**
+
+I retrieved the latest `main` branch from your [GitHub repository](https://github.com/Griffins2005/mandategraph?utm_source=chatgpt.com) and compared it against my previous inspection.
+
+| Repository snapshot | Tree hash  |
+| ------------------- | ---------- |
+| Previous review     | `4d830350` |
+| Current review      | `3b399a32` |
+
+You have addressed several of the engineering issues identified in the previous audit. The architectural direction is substantially better.
+
+However, **the new agent workflow is still a local simulation rather than autonomous on-chain execution.** That is now the most important distinction.
+
+## **1. Progress since the previous review**
+
+| Previous issue                     | Current status        |
+| ---------------------------------- | --------------------- |
+| Missing agent orchestration        | Partially resolved    |
+| Missing evidence verification      | Implemented off-chain |
+| Shared temporary query file        | Fixed                 |
+| Inconsistent blockchain snapshot   | Fixed in code         |
+| Duplicate blockchain readers       | Consolidated          |
+| Hardcoded transaction verification | Partially resolved    |
+| Financial numeric precision        | Partially resolved    |
+| Maximum 16 mandates                | Increased to 256      |
+| Missing transaction preparation    | Implemented           |
+| Multiple real signing accounts     | Still missing         |
+| CIS-8004 verification              | Still missing         |
+| Autonomous transaction submission  | Still missing         |
+| `.DS_Store` tracked in Git         | Fixed                 |
+| Automated CI pipeline              | Still missing         |
+
+The Rust smart contract source has not changed since the previous review. Most of your recent development has focused on backend integration, workflow orchestration, evidence verification and frontend improvements.
+
+## **2. Architectural improvements**
+
+Your repository now includes the following modules:
 
 ```
-MandateGraph/
-├── contracts/
-│   └── mandate/
-│       ├── Cargo.toml
-│       ├── src/
-│       │   ├── lib.rs
-│       │   ├── mandate.rs
-│       │   ├── delegation.rs
-│       │   ├── settlement.rs
-│       │   └── errors.rs
-│       └── tests/
-├── backend/
-│   ├── app/
-│   │   ├── api/
-│   │   ├── agents/
-│   │   ├── policies/
-│   │   ├── blockchain/
-│   │   └── verification/
-│   └── tests/
-├── frontend/
-│   └── src/
-│       ├── components/
-│       ├── pages/
-│       ├── graph/
-│       └── services/
-├── reference/
-│   ├── mandategraph.py
-│   ├── demo.py
-│   └── tests/
-├── docs/
-│   ├── architecture.md
-│   ├── protocol.md
-│   ├── threat-model.md
-│   └── deployment.md
-├── README.md
-└── .gitignore
+backend/app/
+├── agents/
+│   ├── analyst.py
+│   ├── data_provider.py
+│   ├── evaluator.py
+│   ├── orchestrator.py
+│   ├── research.py
+│   └── roles.py
+├── blockchain/
+│   ├── events.py
+│   ├── simulate.py
+│   └── transactions.py
+├── evidence/
+│   ├── artifacts.py
+│   └── verification.py
+├── identity/
+│   └── registry.py
+├── chain.py
+├── parameters.py
+└── ...
 ```
 
-## **4. System architecture**
+This separation of responsibilities is consistent with our original architecture. We now have dedicated boundaries for agent execution, financial policy, transaction preparation, identity and evidence verification.
 
-Target architecture. Financial enforcement belongs on-chain rather than relying on an agent's voluntary compliance.
+## **3. The new agent workflow: what actually works**
 
-## **5. The core financial mechanism**
+I reviewed [orchestrator.py](https://github.com/Griffins2005/mandategraph/blob/main/backend/app/agents/orchestrator.py?utm_source=chatgpt.com), the individual agents, the evaluator and the transaction preparation logic.
 
-Every mandate has its own budget, but a child mandate does not create additional money. It reserves a portion of its parent's existing allocation.
+The current workflow implements the following scenario on the reference ledger:
 
-### **Budget conservation sandbox**
+Simulated settlement
 
-Adjust the requested subcontractor allocations against a 100 CCD root mandate.
+# **60 CCD**
 
-Root budget
+Simulated refund
 
-# **100 CCD**
+# **40 CCD**
 
-Unallocated budget
+Expected successful execution of the current reference workflow, not new testnet payments.
 
-# **25 CCD**
+The implementation also demonstrates rejection of an unknown counterparty and an additional 50 CCD delegation that would exceed the available budget.
 
-Data agent
+This is a useful integration test. But there are four limitations.
 
-**25 CCD**
+### **A. The research agent does not actually plan**
 
-Analysis agent
-
-**35 CCD**
-
-Validation agent
-
-**15 CCD**
-
-Data
-
-Analysis
-
-Validation
-
-Available
-
-**Within authorized budget**
-
-75 CCD reserved and 25 CCD available.
-
-Reset scenario
-
-This is the invariant that must remain true even when multiple agents simultaneously attempt to allocate the same funds.
-
-The starter implementation already tests concurrent reservations.
-
-## **6. Setting up your development environment**
-
-Since you work with Cursor and VS Code, extract the starter project and open its directory in your preferred editor.
-
-Run:
+The [research agent](https://github.com/Griffins2005/mandategraph/blob/main/backend/app/agents/research.py?utm_source=chatgpt.com) returns a predetermined list of two jobs.
 
 ```
-python -m unittest discover -s tests -v
-python demo.py
+def plan() -> list[dict]:    return [        {            "name": "data",            "holder": DATA,            "scope": ["read"],            "operation": "read",            "budget": 25 * MICRO,        },        ...    ]
 ```
 
-Initialize Git:
+It does not receive an objective, discover available services, assess their prices or dynamically decide how to allocate its budget.
+
+### **B. The subcontractors produce predetermined artifacts**
+
+The data provider returns hardcoded text describing the previous MandateGraph deployment.
+
+The analyst returns another predetermined statement referencing the first artifact's hash.
+
+Sources: [data_provider.py](https://github.com/Griffins2005/mandategraph/blob/main/backend/app/agents/data_provider.py?utm_source=chatgpt.com), [analyst.py](https://github.com/Griffins2005/mandategraph/blob/main/backend/app/agents/analyst.py?utm_source=chatgpt.com).
+
+These are useful test fixtures, but they are not independently executing research services.
+
+### **C. The evaluator verifies integrity more than quality**
+
+The evaluator checks whether particular phrases exist, whether the analysis references the data hash and whether the costs match expected amounts.
+
+An incorrect analysis could still pass these checks.
+
+Your new `matches()` function is a meaningful improvement because it cryptographically binds settlement parameters to an artifact. However, **cryptographic integrity does not establish factual correctness.**
+
+### **D. The demonstration remains only one delegation level deep**
+
+The new workflow creates a root and two direct children.
+
+Our central contribution is recursive delegation. We should demonstrate a subcontractor that independently delegates part of its own budget to another service.
+
+Otherwise, judges may reasonably ask why a conventional spending-limit system would not accomplish the same thing.
+
+## **4. The Concordium integration audit**
+
+| Capability                         | Current implementation                 |
+| ---------------------------------- | -------------------------------------- |
+| Funded smart contract              | Existing testnet deployment documented |
+| Native CCD settlement              | Previously demonstrated                |
+| Contract invocation simulation     | Implemented                            |
+| Finalized block snapshots          | Implemented                            |
+| Historical transaction retrieval   | Implemented for known hashes           |
+| Transaction parameter construction | Implemented                            |
+| Transaction signing                | Not implemented in workflow            |
+| Autonomous transaction submission  | Not implemented                        |
+| Real multi-account workflow        | Not implemented                        |
+| CIS-8004                           | Placeholder allowlist                  |
+| x402                               | Not implemented                        |
+
+### **The transaction preparation layer is not ready to execute**
+
+Your [transactions.py](https://github.com/Griffins2005/mandategraph/blob/main/backend/app/blockchain/transactions.py?utm_source=chatgpt.com) explicitly marks every generated call as:
 
 ```
-git init
-git add .
-git commit -m "Implement mandate protocol reference model"
+"submitted": False
 ```
 
-### **Concordium setup**
-
-Install the following before starting smart contract development:
-
-- Rust and Cargo through [rustup](https://rustup.rs/?utm_source=chatgpt.com).
-- `cargo-concordium`.
-- `concordium-client`.
-- Concordium testnet wallet.
-- Testnet CCD.
-
-Install the WebAssembly compilation target:
+The role definitions still use identifiers such as:
 
 ```
-rustup target add wasm32v1-none
+OWNER = "role:owner"RESEARCH = "role:research"DATA = "role:data"ANALYST = "role:analyst"EVALUATOR = "role:evaluator"
 ```
 
-Verify your installation:
+These are not valid Concordium accounts.
+
+The workflow tests now explicitly expect transaction previews to return `"invalid account"`.
+
+There is also a structural issue: the transaction plan assumes mandate IDs `1`, `2` and `3`. A subsequent workflow against an existing contract cannot assume those IDs will be available.
+
+The execution layer must obtain actual mandate IDs from finalized transaction results.
+
+## **5. Remaining code-level issues**
+
+| Priority | Issue                                                       | Fix                                                    |
+| -------- | ----------------------------------------------------------- | ------------------------------------------------------ |
+| P0       | Workflow uses role strings instead of blockchain accounts   | Introduce configurable account bindings                |
+| P0       | No transaction executor                                     | Implement signing, submission and finalization         |
+| P0       | Predetermined agent deliverables                            | Execute real tasks from user-provided objectives       |
+| P0       | Assumed mandate IDs                                         | Parse IDs from successful contract calls or events     |
+| P0       | CIS-8004 verification missing                               | Verify registry identity and execution-account binding |
+| P1       | Transaction indexing limited to known hashes                | Discover new transactions dynamically                  |
+| P1       | API still relies on local CLI configuration                 | Make network and contract configuration portable       |
+| P1       | Default settlement simulation supplies placeholder evidence | Require explicit evidence parameters                   |
+| P1       | Workflow computes reported spending from planned costs      | Derive actual spending from successful settlements     |
+| P1       | Some financial fields remain JavaScript numbers             | Apply exact integer representation consistently        |
+| P1       | No CI pipeline                                              | Automate Python, Rust and frontend checks              |
+| P2       | README does not reflect the new modules                     | Update documentation                                   |
+
+### **One subtle security issue**
+
+The existing contract authenticates the evaluator as the settlement sender. This is appropriate for the current architecture.
+
+However, the evaluator can still approve a payment after receiving a fraudulent artifact, provided the transaction satisfies the contract's scope, budget and receipt requirements.
+
+This is an explicit trust assumption, not a discovered signature bypass. We should communicate that limitation clearly rather than describe the system as completely trustless.
+
+# **6. What we should build next**
+
+I would stop working on simulations and implement the following execution path.
+
+## **Phase A — Real transaction execution**
+
+Add:
 
 ```
-rustc --version
-cargo --version
-cargo concordium --version
-concordium-client --version
+backend/app/blockchain/
+├── accounts.py
+├── signer.py
+├── executor.py
+├── finality.py
+├── events.py
+├── simulate.py
+└── transactions.py
 ```
 
-Concordium officially supports Rust smart contracts compiled to WebAssembly. Its recommended tooling includes `cargo-concordium` for building and deploying contracts.&#x20;
+The transaction executor should:
 
-[image](https://www.google.com/s2/favicons?domain=https://docs.concordium.com\&sz=32)
+- Resolve role identifiers into actual testnet accounts.
+- Validate transaction parameters.
+- Simulate the requested call.
+- Sign with the correct account.
+- Submit the transaction.
+- Wait for finalization.
+- Verify success or rejection.
+- Extract the resulting mandate ID.
+- Update workflow state from finalized results.
 
-Concordium documentation+1
+Private keys must never be committed to GitHub or exposed to the browser.
 
+## **Phase B — A real recursive agent workflow**
 
+I suggest building a small software and repository auditing service as the first practical use case.
 
-Relevant documentation:
+A user commissions a security and code-quality report for a public GitHub repository.
 
-- [Smart contract development tools](https://docs.concordium.com/en/mainnet/how-to/smart-contracts/build-contract.html?utm_source=chatgpt.com)
-- [Smart contract quickstart](https://docs.concordium.com/en/mainnet/docs/smart-contracts/guides/quick-start.html?utm_source=chatgpt.com)
-- [Agent Registry documentation](https://docs.concordium.com/en/mainnet/technical-reference/agent-registry/index.html?utm_source=chatgpt.com)
-- [CIS-8004 specification](https://docs.concordium.com/en/mainnet/technical-reference/agent-registry/cis-8004.html?utm_source=chatgpt.com)
+Illustrative allocations. The subcontractors' budgets come from existing reservations, not additional customer funds.
 
-## **7. Development roadmap**
+Why this use case?
 
-### **Development tracker**
+- The agents perform genuinely useful work.
+- Repository data is readily available.
+- Some deliverables can be tested deterministically.
+- Subcontracting has a natural purpose.
+- The workflow can demonstrate different scopes and prices.
+- We can test malicious or unauthorized agent behavior in a controlled environment.
+- It connects naturally with your previous interest in AI code review infrastructure.
 
-3/35 tasks
+MandateGraph remains a general-purpose protocol. Repository auditing would simply be its first reference application.
 
-Nov 28
+## **7. Updated hackathon priorities**
 
-**Protocol reference implementation**
+### **Updated milestone tracker**
 
-Define core mandate data structure
+9/19
 
-Implement recursive delegation
+Python reference ledger
 
-Test budget and permission invariants
+Rust financial protocol
 
-Initialize GitHub repository
+Recorded testnet deployment
 
-Set up Concordium development environment
+Settlement and refund lifecycle
 
-Nov 29–30
+Execution graph dashboard
 
-**Smart contract development**
+Reference agent orchestration
 
-Implement Rust mandate registry
+Artifact integrity verification
 
-Implement funded root mandates
+Consistent blockchain snapshots
 
-Implement atomic child allocations
+Contract invocation simulation
 
-Implement settlement and refund lifecycle
+Real account bindings
 
-Deploy first contract to testnet
+Transaction signing and execution
 
-Dec 1–2
+Dynamic agent planning
 
-**Identity and payments**
+Real external service execution
 
-Register demonstration agents
+Multi-level subcontracting demonstration
 
-Bind registry identities to authorized accounts
+CIS-8004 identity integration
 
-Execute real CCD payments
+Live autonomous settlement
 
-Implement authenticated evaluator approvals
+Automated CI
 
-Verify transaction receipts
+Public deployment
 
-Dec 3–4
+Demo video and submission
 
-**Agent orchestration**
+## **8. Run the complete regression suite**
 
-Build FastAPI backend
+Before further development, run these commands from your repository root.
 
-Implement primary and subcontractor agents
+```
+git pull origin main
 
-Integrate on-chain mandate verification
+python3 -m unittest discover -s tests -v
 
-Implement execution evidence
+(
+  cd backend
+  .venv/bin/python -m unittest discover -s tests -v
+)
 
-Complete end-to-end workflow
+(
+  cd contracts/mandate
+  cargo concordium test --out mandate.wasm.v1
+)
 
-Dec 5–6
+(
+  cd frontend
+  npm ci
+  npm run build
+)
+```
 
-**Frontend**
+Do not rerun `deploy.sh` indiscriminately. Your existing deployment documentation warns that it can fund another root mandate.
 
-Build mandate creation interface
+## **9. Final verdict**
 
-Implement interactive delegation graph
+The repository has improved significantly. The separation between simulation, policy enforcement, evidence verification and transaction preparation is particularly valuable.
 
-Visualize budget allocations
+But the project has reached the point where additional simulated functionality offers diminishing returns.
 
-Display transaction and evidence records
+**The next milestone must be a real, independently signing agent that creates a child mandate on Concordium testnet, executes a useful service and receives payment after evaluation.**
 
-Display rejected requests
+Once that works, we can extend it to recursive subcontracting and verified agent identities.
 
-Dec 7
-
-**Adversarial testing**
-
-Concurrent spending attempts
-
-Permission escalation
-
-Revoked ancestor
-
-Unauthorized settlement
-
-Transaction replay and failed transfer
-
-Dec 8–9
-
-**Submission**
-
-Complete technical documentation
-
-Record demo video
-
-Verify testnet contract and transactions
-
-Publish repository
-
-Submit hackathon project
-
-## **8. Engineering decisions we must not compromise**
-
-| Decision                         | Reason                                                      |
-| -------------------------------- | ----------------------------------------------------------- |
-| On-chain budget enforcement      | Backend authorization alone can be bypassed.                |
-| Integer financial amounts        | Avoid floating-point accounting errors.                     |
-| Deterministic policy enforcement | LLMs should not make final authorization decisions.         |
-| Authenticated agent identities   | Agent names and self-reported credentials are insufficient. |
-| Atomic settlement                | Prevent inconsistent financial state.                       |
-| Bounded delegation depth         | Prevent unbounded contract execution costs.                 |
-| Explicit refund lifecycle        | Prevent funds from becoming permanently locked.             |
-| Minimal on-chain data            | Avoid unnecessary disclosure and storage costs.             |
-
-### **Current implementation limitations**
-
-I deliberately chose Python for the reference implementation so we can establish and test the protocol's behavior before porting it to Rust.
-
-The current code does **not** authenticate real identities, transfer funds, persist state, implement refunds or verify blockchain transactions. Its concurrency protection is process-local. Its evidence records are hash-linked but not anchored on-chain.
-
-These limitations are documented in the README. No Concordium deployment has been performed yet.
-
-**Our next development milestone is a funded Rust smart contract deployed on Concordium testnet that can create a root mandate, authorize a child mandate and reject an overspending attempt.** Everything else should be built around that working foundation.
+**Audit limitations:** I retrieved the updated repository tree and inspected the relevant source files through GitHub. I did not perform a local Git clone, run the current tests, compile the application or independently execute blockchain transactions. No repository files were modified. The repository-auditing use case is my proposed design decision, not an existing implementation or a validated customer requirement.

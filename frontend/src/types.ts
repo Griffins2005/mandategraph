@@ -3,14 +3,19 @@ export type Mandate = {
   parent: number | null;
   issuer: string;
   holder: string;
+  evaluator?: string;
   scope: number;
   budget: string;
   spent: string;
+  refunded?: string;
   allocated: string;
   available: string;
+  active_children?: number;
   expires: string;
+  claim_grace_ms?: number;
   delegable: boolean;
   revoked: boolean;
+  revoked_at?: string;
   closed: boolean;
 };
 
@@ -79,11 +84,38 @@ export type WorkflowStep = {
 
 export type WorkflowCall = {
   entrypoint: string;
+  role: string;
   signer: string;
   amount: number;
   authorized: boolean;
   reason: string;
   submitted: boolean;
+  signed: boolean;
+  awaiting_signature: boolean;
+};
+
+export type AccountBinding = {
+  role: string;
+  id: string;
+  address: string | null;
+  bound: boolean;
+};
+
+export type VoucherRequest = {
+  entrypoint: string;
+  status: string;
+  evaluator: string;
+  submitter: string;
+  submitted: boolean;
+  domain: string;
+  signing_bytes_hex: string;
+  voucher: {
+    contract: { index: number; subindex: number };
+    mandate_id: number;
+    operation: number;
+    cost: number;
+    claim_deadline: string;
+  };
 };
 
 export type WorkflowReport = {
@@ -91,13 +123,17 @@ export type WorkflowReport = {
   chain_submitted: boolean;
   identity: string;
   accounts: string[];
+  bindings: AccountBinding[];
   steps: WorkflowStep[];
   calls: WorkflowCall[];
+  vouchers?: VoucherRequest[];
   spent: number;
   refunded: number;
 };
 
 export type Graph = {
+  version?: string;
+  source?: string;
   contract: { index: number; subindex: number };
   module: string;
   block: string;

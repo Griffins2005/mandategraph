@@ -29,6 +29,8 @@ class Snapshot:
     mandates: list[dict]
     block: str = ""
     cached: bool = False
+    version: str = "v1"
+    source: str = "concordium-client"
 
 
 def strip_ansi(text: str) -> str:
@@ -133,7 +135,26 @@ def load_snapshot() -> Snapshot:
     return snapshot
 
 
-def _read_snapshot(run=_run) -> Snapshot:
+def _read_snapshot(run=None) -> Snapshot:
+    if run is None:
+        try:
+            from app.blockchain.indexer import fetch_snapshot, find_binary
+
+            if find_binary() is not None:
+                data = fetch_snapshot(
+                    contract_index=CONTRACT["index"],
+                    subindex=CONTRACT["subindex"],
+                )
+                return Snapshot(
+                    balance=data["balance"],
+                    mandates=data["mandates"],
+                    block=data["block"],
+                    version=data["version"],
+                    source=data["source"],
+                )
+        except Exception:
+            pass
+        run = _run
     if not SCHEMA.is_file():
         raise FileNotFoundError(f"Missing schema at {SCHEMA}")
     block = finalized_block(run([*GRPC, "consensus", "status"]))
@@ -177,10 +198,13 @@ def graph_payload(snapshot: Snapshot) -> dict:
     mandates = []
     for mandate in snapshot.mandates:
         copied = dict(mandate)
-        for key in ("budget", "spent", "allocated", "available"):
-            copied[key] = str(copied[key])
+        for key in ("budget", "spent", "refunded", "allocated", "available"):
+            if key in copied:
+                copied[key] = str(copied[key])
         mandates.append(copied)
     return {
+        "version": snapshot.version,
+        "source": snapshot.source,
         "contract": {"index": CONTRACT["index"], "subindex": CONTRACT["subindex"]},
         "module": CONTRACT["module"],
         "block": snapshot.block,

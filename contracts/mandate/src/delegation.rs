@@ -8,6 +8,10 @@ pub struct CreateRootParams {
     pub scope: u32,
     pub expires: Timestamp,
     pub delegable: bool,
+    /// Optional per-mandate evaluator. Defaults to the contract's `default_evaluator`.
+    pub evaluator: Option<AccountAddress>,
+    /// Post-revocation claim grace window in milliseconds (0..=MAX_CLAIM_GRACE_MS).
+    pub claim_grace_ms: u64,
 }
 
 #[derive(Debug, Serial, Deserial, Clone, SchemaType)]
@@ -18,6 +22,10 @@ pub struct DelegateParams {
     pub budget: u64,
     pub expires: Timestamp,
     pub delegable: bool,
+    /// Optional per-mandate evaluator. Defaults to the parent mandate's evaluator.
+    pub evaluator: Option<AccountAddress>,
+    /// Post-revocation claim grace window in milliseconds (<= parent.claim_grace_ms).
+    pub claim_grace_ms: u64,
 }
 
 pub fn register_agent(
@@ -46,28 +54,43 @@ pub fn create_root(
 
     ensure!(sender == host.state().owner, ContractError::OwnerRequired);
     ensure!(budget > 0, ContractError::InvalidAmount);
+    ensure!(budget >= MIN_MANDATE_BUDGET, ContractError::BelowMinimumBudget);
     ensure!(
         host.state().agents.contains(&params.holder),
         ContractError::UnknownAgent
     );
     ensure!(params.scope != 0, ContractError::InvalidScope);
     ensure!(params.expires > now, ContractError::InvalidExpiration);
+    ensure!(
+        params.claim_grace_ms <= MAX_CLAIM_GRACE_MS,
+        ContractError::InvalidClaimGrace
+    );
 
+    let evaluator = params.evaluator.unwrap_or(host.state().default_evaluator);
     let id = host.state().next_id;
-    host.state_mut().next_id = id.checked_add(1).ok_or(ContractError::Overflow)?;
-    let _ = host.state_mut().mandates.insert(
+    let state = host.state_mut();
+    state.next_id = id.checked_add(1).ok_or(ContractError::Overflow)?;
+    state.total_funded = state
+        .total_funded
+        .checked_add(budget)
+        .ok_or(ContractError::Overflow)?;
+    let _ = state.mandates.insert(
         id,
         Mandate {
             parent: None,
             issuer: sender,
             holder: params.holder,
+            evaluator,
             scope: params.scope,
             budget,
-            spent: 0,
+            settled: 0,
+            refunded: 0,
             allocated: 0,
+            active_children: 0,
             expires: params.expires,
+            claim_grace_ms: params.claim_grace_ms,
+            revoked_at: None,
             delegable: params.delegable,
-            revoked: false,
             closed: false,
         },
     );
@@ -78,9 +101,11 @@ pub fn create_root(
             parent: None,
             issuer: sender,
             holder: params.holder,
+            evaluator,
             scope: params.scope,
             budget,
             expires: params.expires,
+            claim_grace_ms: params.claim_grace_ms,
             delegable: params.delegable,
         },
     )?;
@@ -95,11 +120,15 @@ pub fn delegate(
     let sender = sender_account(ctx)?;
     let params: DelegateParams = ctx.parameter_cursor().get()?;
     let now = ctx.metadata().slot_time();
-    let parent = require_active(host.state(), params.parent, now)?;
+    let parent = require_delegation_active(host.state(), params.parent, now)?;
 
     ensure!(sender == parent.mandate.holder, ContractError::Unauthorized);
     ensure!(parent.mandate.delegable, ContractError::DelegationDisabled);
     ensure!(parent.depth < MAX_DEPTH, ContractError::DepthExceeded);
+    ensure!(
+        parent.mandate.active_children < MAX_CHILDREN_PER_MANDATE,
+        ContractError::ChildrenLimitExceeded
+    );
     ensure!(
         host.state().agents.contains(&params.holder),
         ContractError::UnknownAgent
@@ -113,25 +142,43 @@ pub fn delegate(
         params.expires <= parent.mandate.expires,
         ContractError::ExpirationEscalation
     );
+    ensure!(
+        params.claim_grace_ms <= parent.mandate.claim_grace_ms,
+        ContractError::InvalidClaimGrace
+    );
     ensure!(params.budget > 0, ContractError::InvalidAmount);
+    ensure!(
+        params.budget >= MIN_MANDATE_BUDGET,
+        ContractError::BelowMinimumBudget
+    );
     ensure!(
         params.budget <= parent.mandate.available()?,
         ContractError::BudgetExceeded
     );
 
     with_mandate(host.state_mut(), params.parent, |node| {
+        node.active_children = node
+            .active_children
+            .checked_add(1)
+            .ok_or(ContractError::Overflow)?;
+        ensure!(
+            node.active_children <= MAX_CHILDREN_PER_MANDATE,
+            ContractError::ChildrenLimitExceeded
+        );
         node.allocated = node
             .allocated
             .checked_add(params.budget)
             .ok_or(ContractError::Overflow)?;
         let committed = node
-            .spent
-            .checked_add(node.allocated)
+            .settled
+            .checked_add(node.refunded)
+            .and_then(|v| v.checked_add(node.allocated))
             .ok_or(ContractError::Overflow)?;
         ensure!(committed <= node.budget, ContractError::BudgetExceeded);
         Ok(())
     })?;
 
+    let evaluator = params.evaluator.unwrap_or(parent.mandate.evaluator);
     let id = host.state().next_id;
     host.state_mut().next_id = id.checked_add(1).ok_or(ContractError::Overflow)?;
     let _ = host.state_mut().mandates.insert(
@@ -140,13 +187,17 @@ pub fn delegate(
             parent: Some(params.parent),
             issuer: sender,
             holder: params.holder,
+            evaluator,
             scope: params.scope,
             budget: params.budget,
-            spent: 0,
+            settled: 0,
+            refunded: 0,
             allocated: 0,
+            active_children: 0,
             expires: params.expires,
+            claim_grace_ms: params.claim_grace_ms,
+            revoked_at: None,
             delegable: params.delegable,
-            revoked: false,
             closed: false,
         },
     );
@@ -157,9 +208,11 @@ pub fn delegate(
             parent: Some(params.parent),
             issuer: sender,
             holder: params.holder,
+            evaluator,
             scope: params.scope,
             budget: params.budget,
             expires: params.expires,
+            claim_grace_ms: params.claim_grace_ms,
             delegable: params.delegable,
         },
     )?;
@@ -173,17 +226,28 @@ pub fn revoke(
 ) -> Result<(), ContractError> {
     let sender = sender_account(ctx)?;
     let id: u64 = ctx.parameter_cursor().get()?;
+    let now = ctx.metadata().slot_time();
     let node = load(host.state(), id)?;
     ensure!(
         sender == host.state().owner || sender == node.issuer,
         ContractError::Unauthorized
     );
-    ensure!(!node.revoked && !node.closed, ContractError::AlreadyRevoked);
+    ensure!(
+        node.revoked_at.is_none() && !node.closed,
+        ContractError::AlreadyRevoked
+    );
     with_mandate(host.state_mut(), id, |node| {
-        node.revoked = true;
+        node.revoked_at = Some(now);
         Ok(())
     })?;
-    log(logger, &Event::Revoked { id, actor: sender })
+    log(
+        logger,
+        &Event::Revoked {
+            id,
+            actor: sender,
+            revoked_at: now,
+        },
+    )
 }
 
 pub fn close(
@@ -202,37 +266,43 @@ pub fn close(
         ContractError::Unauthorized
     );
     ensure!(!node.closed, ContractError::AlreadyRevoked);
-    ensure!(node.allocated == 0, ContractError::ChildrenOutstanding);
     ensure!(
-        chain_is_inactive(host.state(), id, now)?,
+        node.allocated == 0 && node.active_children == 0,
+        ContractError::ChildrenOutstanding
+    );
+    ensure!(
+        chain_allows_close(host.state(), id, now)?,
         ContractError::NotClosable
     );
 
     let released = node.available()?;
     if let Some(parent_id) = node.parent {
         // The child's whole budget was reserved on the parent. Roll the part
-        // that already left the contract into the parent's spent, and return
-        // the rest to the parent's available balance. No CCD moves: it was
-        // the parent's CCD the whole time.
+        // that already left the contract into the parent's `settled`, and
+        // return the rest to the parent's available balance. No CCD moves.
         with_mandate(host.state_mut(), parent_id, |parent| {
             ensure!(!parent.closed, ContractError::Inactive);
+            parent.active_children = parent
+                .active_children
+                .checked_sub(1)
+                .ok_or(ContractError::Overflow)?;
             parent.allocated = parent
                 .allocated
                 .checked_sub(node.budget)
                 .ok_or(ContractError::Overflow)?;
-            parent.spent = parent
-                .spent
-                .checked_add(node.spent)
+            parent.settled = parent
+                .settled
+                .checked_add(node.settled)
                 .ok_or(ContractError::Overflow)?;
             let committed = parent
-                .spent
-                .checked_add(parent.allocated)
+                .settled
+                .checked_add(parent.refunded)
+                .and_then(|v| v.checked_add(parent.allocated))
                 .ok_or(ContractError::Overflow)?;
             ensure!(committed <= parent.budget, ContractError::BudgetExceeded);
             Ok(())
         })?;
         with_mandate(host.state_mut(), id, |child| {
-            child.revoked = true;
             child.closed = true;
             Ok(())
         })?;
@@ -246,14 +316,24 @@ pub fn close(
         )
     } else {
         with_mandate(host.state_mut(), id, |root| {
-            root.spent = root
-                .spent
+            root.refunded = root
+                .refunded
                 .checked_add(released)
                 .ok_or(ContractError::Overflow)?;
-            root.revoked = true;
+            let committed = root
+                .settled
+                .checked_add(root.refunded)
+                .and_then(|v| v.checked_add(root.allocated))
+                .ok_or(ContractError::Overflow)?;
+            ensure!(committed <= root.budget, ContractError::BudgetExceeded);
             root.closed = true;
             Ok(())
         })?;
+        host.state_mut().total_refunded = host
+            .state()
+            .total_refunded
+            .checked_add(released)
+            .ok_or(ContractError::Overflow)?;
         if released > 0 {
             host.invoke_transfer(&owner, Amount::from_micro_ccd(released))
                 .map_err(|_| ContractError::TransferFailed)?;
