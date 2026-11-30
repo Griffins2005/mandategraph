@@ -22,7 +22,8 @@ pub struct DelegateParams {
     pub budget: u64,
     pub expires: Timestamp,
     pub delegable: bool,
-    /// Optional per-mandate evaluator. Defaults to the parent mandate's evaluator.
+    /// Optional confirmation of the parent mandate's evaluator.
+    /// Mandatory inheritance: any `Some(ev)` must equal `parent.evaluator`.
     pub evaluator: Option<AccountAddress>,
     /// Post-revocation claim grace window in milliseconds (<= parent.claim_grace_ms).
     pub claim_grace_ms: u64,
@@ -178,7 +179,13 @@ pub fn delegate(
         Ok(())
     })?;
 
-    let evaluator = params.evaluator.unwrap_or(parent.mandate.evaluator);
+    let evaluator = match params.evaluator {
+        Some(ev) => {
+            ensure!(ev == parent.mandate.evaluator, ContractError::Unauthorized);
+            ev
+        }
+        None => parent.mandate.evaluator,
+    };
     let id = host.state().next_id;
     host.state_mut().next_id = id.checked_add(1).ok_or(ContractError::Overflow)?;
     let _ = host.state_mut().mandates.insert(

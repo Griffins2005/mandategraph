@@ -17,12 +17,18 @@ Total signing payload length: 16 + 108 = 124 bytes.
 
 from __future__ import annotations
 
+from calendar import timegm
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import re
 import struct
 
 VOUCHER_DOMAIN = b"MANDATEGRAPH:V2\x00"
 VOUCHER_PAYLOAD_BYTES = 124
+
+_ISO_RE = re.compile(
+    r"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})$"
+)
 
 
 def _check_u64(value: int, name: str) -> int:
@@ -46,16 +52,36 @@ def _check_bytes32(value: bytes, name: str) -> bytes:
 
 
 def iso_to_millis(iso_timestamp: str) -> int:
-    dt = datetime.fromisoformat(iso_timestamp.replace("Z", "+00:00"))
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return int(round(dt.timestamp() * 1000))
+    """Exact integer ISO-8601 -> UTC millisecond conversion with zero float rounding."""
+    match = _ISO_RE.fullmatch(iso_timestamp.strip())
+    if match is None:
+        raise ValueError(f"invalid ISO-8601 timestamp: {iso_timestamp!r}")
+    year, month, day, hour, minute, second, frac, tz = match.groups()
+    # Validate calendar date via datetime (rejects Feb 30, month 13, etc.).
+    dt = datetime(int(year), int(month), int(day), int(hour), int(minute), int(second), tzinfo=timezone.utc)
+    secs = timegm(dt.utctimetuple())
+    if tz != "Z":
+        sign = 1 if tz[0] == "+" else -1
+        off_h, off_m = int(tz[1:3]), int(tz[4:6])
+        secs -= sign * (off_h * 3600 + off_m * 60)
+    ms = 0
+    if frac:
+        if len(frac) > 3 and any(ch != "0" for ch in frac[3:]):
+            raise ValueError(f"sub-millisecond precision not supported by Concordium Timestamp: {iso_timestamp!r}")
+        ms = int((frac + "000")[:3])
+    total = secs * 1000 + ms
+    if total < 0:
+        raise ValueError(f"timestamp before Unix epoch: {iso_timestamp!r}")
+    return total
 
 
 def millis_to_iso(millis: int) -> str:
+    """Exact integer UTC milliseconds -> RFC-3339 string preserving millisecond precision."""
     _check_u64(millis, "claim_deadline_ms")
-    dt = datetime.fromtimestamp(millis / 1000.0, tz=timezone.utc)
-    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    secs, ms = divmod(millis, 1000)
+    dt = datetime.fromtimestamp(secs, tz=timezone.utc)
+    base = dt.strftime("%Y-%m-%dT%H:%M:%S")
+    return f"{base}.{ms:03d}Z" if ms else f"{base}Z"
 
 
 @dataclass(frozen=True)
@@ -118,11 +144,35 @@ class SettlementVoucher:
             "claim_deadline": millis_to_iso(self.claim_deadline_ms),
         }
 
-    def signing_request(self, evaluator: str, submitter: str) -> dict:
+    @classmethod
+    def from_contract_json(cls, data: dict) -> "SettlementVoucher":
+        """Reconstruct a `SettlementVoucher` from its JSON contract representation."""
+        contract = data["contract"]
+        return cls(
+            contract_index=int(contract["index"]),
+            contract_subindex=int(contract["subindex"]),
+            mandate_id=int(data["mandate_id"]),
+            operation=int(data["operation"]),
+            cost=int(data["cost"]),
+            receipt=bytes(int(b) for b in data["receipt"]),
+            evidence=bytes(int(b) for b in data["evidence"]),
+            claim_deadline_ms=iso_to_millis(str(data["claim_deadline"])),
+        )
+
+    def signing_request(
+        self,
+        evaluator: str,
+        submitter: str,
+        *,
+        preview_only: bool = False,
+        target_contract_version: str = "v2",
+    ) -> dict:
         """Unsigned request bundle for external evaluator signing (never reads keys)."""
         return {
             "entrypoint": "settleWithVoucher",
             "status": "awaiting_evaluator_signature",
+            "target_contract_version": target_contract_version,
+            "preview_only": preview_only,
             "evaluator": evaluator,
             "submitter": submitter,
             "submitted": False,

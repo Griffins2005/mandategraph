@@ -20,7 +20,7 @@ The v2 Rust contract enforces:
 - **Cryptographic settlement vouchers:** per-mandate evaluators can sign domain-separated `SettlementVoucher` payloads off-chain; mandate holders submit `settleWithVoucher` and pay their own gas, verified natively on-chain via `host.check_account_signature`.
 - **Self-describing events & views:** embedded `event = "Event"` schema plus `getMandate`, `isAgent`, `isReceiptUsed`, and `getTotals`.
 
-Build the Wasm module and run all 16 invariant/exploit/NRG/golden-voucher/event-replay tests plus the 160-trace stateful differential Wasm fuzzer:
+- **18 Wasm invariant/exploit/NRG/golden-voucher/event-replay tests** plus the 160-trace stateful differential Wasm fuzzer:
 
 ```sh
 cd contracts/mandate

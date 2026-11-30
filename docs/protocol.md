@@ -25,7 +25,7 @@ Scope bits: `1` read, `2` analyze. A child scope must be a non-empty subset of i
 
 `createRoot` is payable. The CCD sent with the call is the root budget (at least `MIN_MANDATE_BUDGET`). The holder must already be on the allowlist, `scope` must be non-zero, `expires` must be in the future, and `claim_grace_ms <= MAX_CLAIM_GRACE_MS`. An optional per-mandate `evaluator` overrides the contract's `default_evaluator`.
 
-`delegate` is not payable. The parent holder must be the sender, the parent must be delegable, and every node on the ancestor chain must be open, strictly unrevoked, and unexpired. The child budget is added to `parent.allocated` and `parent.active_children` increments by 1. The child inherits `parent.evaluator` unless an explicit `evaluator` is provided. The contract balance does not increase.
+`delegate` is not payable. The parent holder must be the sender, the parent must be delegable, and every node on the ancestor chain must be open, strictly unrevoked, and unexpired. The child budget is added to `parent.allocated` and `parent.active_children` increments by 1. **Evaluator inheritance is mandatory (`E_child == E_parent`)**: `params.evaluator` must be `None` or `Some(parent.evaluator)`, preventing an intermediate orchestrator from substituting a colluding evaluator (`Unauthorized`). The contract balance does not increase.
 
 `settle` pays the holder from the mandate's available balance. The mandate's `evaluator` account must be the sender. The operation must fit the mandate scope, the 32-byte receipt must be non-zero and unused, and the 32-byte evidence must be non-zero. Settlement remains permitted while every ancestor is open, unexpired, and—if revoked—still inside its bounded `claim_grace_ms` window.
 

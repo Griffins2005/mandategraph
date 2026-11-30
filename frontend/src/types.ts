@@ -104,6 +104,8 @@ export type AccountBinding = {
 export type VoucherRequest = {
   entrypoint: string;
   status: string;
+  target_contract_version?: string;
+  preview_only?: boolean;
   evaluator: string;
   submitter: string;
   submitted: boolean;

@@ -293,7 +293,12 @@ impl Oracle {
         if params.budget > parent.available()? {
             return Err(ContractError::BudgetExceeded);
         }
-        let p = self.mandates.get_mut(&params.parent).unwrap();
+    if let Some(ev) = params.evaluator {
+        if ev != parent.evaluator {
+            return Err(ContractError::Unauthorized);
+        }
+    }
+    let p = self.mandates.get_mut(&params.parent).unwrap();
         p.active_children += 1;
         p.allocated += params.budget;
         let id = self.next_id;
@@ -304,7 +309,7 @@ impl Oracle {
                 parent: Some(params.parent),
                 issuer: sender,
                 holder: params.holder,
-                evaluator: params.evaluator.unwrap_or(parent.evaluator),
+                evaluator: parent.evaluator,
                 scope: params.scope,
                 budget: params.budget,
                 settled: 0,
@@ -502,6 +507,7 @@ fn check_invariants(chain: &Chain, contract: ContractAddress, oracle: &Oracle, s
             assert_eq!(actual.scope & parent.scope, actual.scope);
             assert!(actual.expires <= parent.expires);
             assert!(actual.claim_grace_ms <= parent.claim_grace_ms);
+            assert_eq!(actual.evaluator, parent.evaluator);
             assert!(oracle.depth(id).unwrap() <= MAX_DEPTH);
         } else {
             root_net_sum += actual.budget - actual.refunded;

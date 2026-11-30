@@ -112,6 +112,17 @@ class TestLedger(unittest.TestCase):
             strict.settle('b', child_id, 'read', 1_000, 'r1', 'ef' * 32, 'judge')
         strict.settle('b', child_id, 'read', 1_000, 'r1', 'ef' * 32, 'judge-2')
 
+    def test_v2_orchestrator_cannot_substitute_evaluator(self):
+        root = self.l.create_root('owner', 'a', {'read'}, 100, 100, evaluator='judge-official')
+        # Orchestrator attempting to appoint a colluding evaluator must be rejected.
+        with self.assertRaises(Rejected) as caught:
+            self.l.delegate('a', root, 'b', {'read'}, 50, 90, evaluator='colluder')
+        self.assertEqual(str(caught.exception), 'evaluator substitution not authorized')
+        # Passing None or matching evaluator succeeds and preserves inheritance.
+        child = self.l.delegate('a', root, 'b', {'read'}, 50, 90, evaluator='judge-official')
+        node = next(m for m in self.l.snapshot()['mandates'] if m['id'] == child)
+        self.assertEqual(node['evaluator'], 'judge-official')
+
     def test_failed_request_unchanged(self):
         before=self.l.snapshot()
         with self.assertRaises(Rejected): self.child(holder='unknown')

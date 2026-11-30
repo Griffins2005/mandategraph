@@ -1,4 +1,4 @@
-"""Simulate a contract entrypoint. This does not submit a transaction."""
+"""Simulate a contract entrypoint (v1 or v2). This does not submit a transaction."""
 
 import json
 import re
@@ -13,7 +13,9 @@ ERROR_CODE = re.compile(r"failed with code (-?\d+)")
 PHRASES = {
     "AlreadyRegistered": "already registered",
     "AlreadyRevoked": "already revoked",
+    "BelowMinimumBudget": "below minimum budget",
     "BudgetExceeded": "budget exceeded",
+    "ChildrenLimitExceeded": "too many children",
     "ChildrenOutstanding": "children outstanding",
     "ContractSender": "contract sender",
     "DelegationDisabled": "delegation disabled",
@@ -23,9 +25,12 @@ PHRASES = {
     "ExpirationEscalation": "expiration escalation",
     "Inactive": "inactive",
     "InvalidAmount": "amount must be positive",
+    "InvalidClaimGrace": "claim grace exceeded",
     "InvalidExpiration": "invalid expiration",
     "InvalidReceipt": "invalid receipt",
     "InvalidScope": "invalid scope",
+    "InvalidSignature": "invalid voucher signature",
+    "InvalidVoucher": "invalid voucher",
     "LogFailed": "log rejected",
     "NotClosable": "not closable",
     "Overflow": "overflow",
@@ -36,6 +41,7 @@ PHRASES = {
     "Unauthorized": "unauthorized",
     "UnknownAgent": "unknown agent",
     "UnknownMandate": "unknown mandate",
+    "VoucherExpired": "voucher expired",
 }
 
 
@@ -45,16 +51,27 @@ def ccd_amount(micro: int) -> str:
     return f"{sign}{value // 1_000_000}.{value % 1_000_000:06d}"
 
 
-def invocation(path: str, body: dict) -> tuple[str, str, str]:
+def _option_account(value: str | dict | None) -> dict | None:
+    if value is None:
+        return None
+    if isinstance(value, dict):
+        return value
+    return {"Some": [value]}
+
+
+def invocation(path: str, body: dict, *, version: str = "v1") -> tuple[str, str, str]:
     if path == "/register":
         return "registerAgent", json.dumps(body["agent"]) + "\n", "0.000000"
     if path == "/roots":
-        parameter = {
+        parameter: dict = {
             "holder": body["holder"],
             "scope": body["scope"],
             "expires": body["expires"],
             "delegable": body.get("delegable", True),
         }
+        if version == "v2":
+            parameter["evaluator"] = _option_account(body.get("evaluator"))
+            parameter["claim_grace_ms"] = int(body.get("claim_grace_ms", 0))
         return "createRoot", json.dumps(parameter) + "\n", ccd_amount(body["budget"])
     if path == "/delegations":
         parameter = {
@@ -65,6 +82,9 @@ def invocation(path: str, body: dict) -> tuple[str, str, str]:
             "expires": body["expires"],
             "delegable": body.get("delegable", False),
         }
+        if version == "v2":
+            parameter["evaluator"] = _option_account(body.get("evaluator"))
+            parameter["claim_grace_ms"] = int(body.get("claim_grace_ms", 0))
         return "delegate", json.dumps(parameter) + "\n", "0.000000"
     if path == "/settlements":
         evidence = body.get("evidence") or [1, *([0] * 31)]
@@ -76,6 +96,14 @@ def invocation(path: str, body: dict) -> tuple[str, str, str]:
             "evidence": evidence,
         }
         return "settle", json.dumps(parameter) + "\n", "0.000000"
+    if path == "/vouchers":
+        if version != "v2":
+            raise ValueError("settleWithVoucher simulation requires a v2 contract")
+        parameter = {
+            "voucher": body["voucher"],
+            "signatures": body["signatures"],
+        }
+        return "settleWithVoucher", json.dumps(parameter) + "\n", "0.000000"
     if path == "/revocations":
         return "revoke", f"{body['mandate_id']}\n", "0.000000"
     if path == "/closures":
@@ -119,10 +147,19 @@ def _finalized(run) -> str:
     raise error or ValueError("last finalized block was not in the client output")
 
 
-def simulate_request(path: str, body: dict, run=_run) -> dict:
-    if not SCHEMA.is_file():
-        raise FileNotFoundError(f"Missing schema at {SCHEMA}")
-    entrypoint, parameter, amount = invocation(path, body)
+def simulate_request(
+    path: str,
+    body: dict,
+    run=_run,
+    *,
+    version: str = "v1",
+    contract_name: str = "mandategraph",
+    schema_path: Path | None = None,
+) -> dict:
+    schema = schema_path or SCHEMA
+    if not schema.is_file():
+        raise FileNotFoundError(f"Missing schema at {schema}")
+    entrypoint, parameter, amount = invocation(path, body, version=version)
     block = _finalized(run)
     with tempfile.TemporaryDirectory(prefix="mandategraph-") as directory:
         parameter_path = Path(directory) / "parameter.json"
@@ -132,13 +169,13 @@ def simulate_request(path: str, body: dict, run=_run) -> dict:
                 *GRPC,
                 "contract",
                 "invoke",
-                "mandategraph",
+                contract_name,
                 "--entrypoint",
                 entrypoint,
                 "--parameter-json",
                 str(parameter_path),
                 "--schema",
-                str(SCHEMA),
+                str(schema),
                 "--amount",
                 amount,
                 "--energy",
@@ -150,7 +187,7 @@ def simulate_request(path: str, body: dict, run=_run) -> dict:
             ]
         )
     result = parse_invocation(text)
-    result.update(final=False, simulated=True, cached=False)
+    result.update(final=False, simulated=True, cached=False, version=version)
     if result.get("reached_node", True):
         result["block"] = block
     return result
@@ -159,7 +196,12 @@ def simulate_request(path: str, body: dict, run=_run) -> dict:
 def main() -> None:
     request = json.loads(sys.argv[1])
     try:
-        body = simulate_request(request["path"], request.get("body") or {})
+        body = simulate_request(
+            request["path"],
+            request.get("body") or {},
+            version=request.get("version", "v1"),
+            contract_name=request.get("contract_name", "mandategraph"),
+        )
         status = 200
     except (ValueError, OSError, TimeoutError) as error:
         body = {"allowed": False, "reason": str(error), "final": False, "simulated": True}

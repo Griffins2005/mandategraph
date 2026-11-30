@@ -209,9 +209,16 @@ pub struct MandateView {
 
 pub fn format_timestamp(ts: Timestamp) -> String {
     let secs = (ts.millis / 1_000) as i64;
-    let nanos = ((ts.millis % 1_000) * 1_000_000) as u32;
+    let ms = (ts.millis % 1_000) as u32;
+    let nanos = ms * 1_000_000;
     chrono::DateTime::from_timestamp(secs, nanos)
-        .map(|dt| dt.format("%Y-%m-%dT%H:%M:%SZ").to_string())
+        .map(|dt| {
+            if ms == 0 {
+                dt.format("%Y-%m-%dT%H:%M:%SZ").to_string()
+            } else {
+                dt.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
+            }
+        })
         .unwrap_or_else(|| ts.millis.to_string())
 }
 
@@ -695,5 +702,17 @@ mod tests {
         assert_eq!(state.mandates[&1].spent, "20000000");
         assert_eq!(state.mandates[&1].refunded, "80000000");
         assert_eq!(state.derived_balance(), 0);
+    }
+
+    #[test]
+    fn format_timestamp_preserves_nonzero_milliseconds() {
+        assert_eq!(
+            format_timestamp(Timestamp::from_timestamp_millis(1_796_860_740_123)),
+            "2026-12-09T23:59:00.123Z"
+        );
+        assert_eq!(
+            format_timestamp(Timestamp::from_timestamp_millis(1_796_860_740_000)),
+            "2026-12-09T23:59:00Z"
+        );
     }
 }

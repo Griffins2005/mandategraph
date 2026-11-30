@@ -697,13 +697,20 @@ fn holder_cannot_direct_settle_and_failed_transfer_rolls_back() {
 #[test]
 fn cryptographic_voucher_settlement_and_replay_defenses() {
     let mut w = world();
+    // Owner appoints dedicated root evaluator (ALT_EVALUATOR); descendants inherit it.
     let root = w.id_of(
         OWNER,
         "createRoot",
-        &root_params(SCOPE_READ | SCOPE_ANALYZE, true),
+        &CreateRootParams {
+            holder: addr(PRIMARY),
+            scope: SCOPE_READ | SCOPE_ANALYZE,
+            expires: Timestamp::from_timestamp_millis(EXPIRY),
+            delegable: true,
+            evaluator: Some(addr(ALT_EVALUATOR)),
+            claim_grace_ms: 0,
+        },
         Amount::from_ccd(100),
     );
-    // Delegate child with a dedicated per-mandate evaluator (ALT_EVALUATOR).
     let child = w.id_of(
         PRIMARY,
         "delegate",
@@ -1073,7 +1080,7 @@ fn event_stream_alone_reconstructs_full_dag_and_reconciles_with_chain() {
                 scope: SCOPE_READ | SCOPE_ANALYZE,
                 expires: Timestamp::from_timestamp_millis(EXPIRY),
                 delegable: true,
-                evaluator: None,
+                evaluator: Some(addr(ALT_EVALUATOR)),
                 claim_grace_ms: 5_000,
             },
             Amount::from_ccd(100),
@@ -1093,7 +1100,7 @@ fn event_stream_alone_reconstructs_full_dag_and_reconciles_with_chain() {
                 budget: micro(60),
                 expires: Timestamp::from_timestamp_millis(EXPIRY),
                 delegable: true,
-                evaluator: Some(addr(ALT_EVALUATOR)),
+                evaluator: None,
                 claim_grace_ms: 5_000,
             },
             Amount::zero(),
@@ -1273,4 +1280,139 @@ fn settlement_voucher_golden_wire_bytes_match_python_encoder() {
         "00505c18a3010000",
     );
     assert_eq!(actual_hex, expected_hex);
+}
+
+#[test]
+fn orchestrator_cannot_substitute_colluding_evaluator_on_delegate() {
+    let mut w = world();
+    let root = w.id_of(
+        OWNER,
+        "createRoot",
+        &root_params(SCOPE_READ | SCOPE_ANALYZE, true),
+        Amount::from_ccd(100),
+    );
+    // Orchestrator (PRIMARY) attempts to swap out the owner's evaluator for ALT_EVALUATOR (colluder).
+    assert_eq!(
+        w.reject(
+            PRIMARY,
+            "delegate",
+            &DelegateParams {
+                parent: root,
+                holder: addr(DATA),
+                scope: SCOPE_READ,
+                budget: micro(40),
+                expires: Timestamp::from_timestamp_millis(EXPIRY),
+                delegable: false,
+                evaluator: Some(addr(ALT_EVALUATOR)),
+                claim_grace_ms: 0,
+            },
+            Amount::zero(),
+        ),
+        ContractError::Unauthorized
+    );
+    // Confirming the inherited evaluator (Some(EVALUATOR)) or None succeeds.
+    let child = w.id_of(
+        PRIMARY,
+        "delegate",
+        &DelegateParams {
+            parent: root,
+            holder: addr(DATA),
+            scope: SCOPE_READ,
+            budget: micro(40),
+            expires: Timestamp::from_timestamp_millis(EXPIRY),
+            delegable: false,
+            evaluator: Some(addr(EVALUATOR)),
+            claim_grace_ms: 0,
+        },
+        Amount::zero(),
+    );
+    assert_eq!(w.mandate(child).evaluator, addr(EVALUATOR));
+}
+
+#[test]
+fn voucher_redemption_after_revocation_honors_grace_window_and_blocks_after() {
+    let mut w = world();
+    let root = w.id_of(
+        OWNER,
+        "createRoot",
+        &CreateRootParams {
+            holder: addr(PRIMARY),
+            scope: SCOPE_READ,
+            expires: Timestamp::from_timestamp_millis(EXPIRY),
+            delegable: true,
+            evaluator: Some(addr(EVALUATOR)),
+            claim_grace_ms: 10_000,
+        },
+        Amount::from_ccd(100),
+    );
+    let child = w.id_of(
+        PRIMARY,
+        "delegate",
+        &DelegateParams {
+            parent: root,
+            holder: addr(DATA),
+            scope: SCOPE_READ,
+            budget: micro(60),
+            expires: Timestamp::from_timestamp_millis(EXPIRY),
+            delegable: false,
+            evaluator: None,
+            claim_grace_ms: 10_000,
+        },
+        Amount::zero(),
+    );
+
+    // Owner revokes root before worker submits its voucher.
+    w.update(OWNER, "revoke", &root, Amount::zero())
+        .expect("revoke");
+    w.chain
+        .tick_block_time(Duration::from_millis(5_000))
+        .expect("inside grace window");
+
+    // Worker redeems evaluator-signed voucher inside grace window.
+    let v1 = SettlementVoucher {
+        contract: w.contract,
+        mandate_id: child,
+        operation: SCOPE_READ,
+        cost: micro(25),
+        receipt: [91u8; 32],
+        evidence: [92u8; 32],
+        claim_deadline: Timestamp::from_timestamp_millis(EXPIRY),
+    };
+    w.update(
+        DATA,
+        "settleWithVoucher",
+        &SettleWithVoucherParams {
+            voucher: v1,
+            signatures: sign_voucher(&v1, 44),
+        },
+        Amount::zero(),
+    )
+    .expect("grace voucher settle");
+    assert_eq!(w.mandate(child).settled, micro(25));
+
+    // After grace window expires (10_001ms total), a second voucher is rejected.
+    w.chain
+        .tick_block_time(Duration::from_millis(5_001))
+        .expect("past grace window");
+    let v2 = SettlementVoucher {
+        contract: w.contract,
+        mandate_id: child,
+        operation: SCOPE_READ,
+        cost: micro(5),
+        receipt: [93u8; 32],
+        evidence: [94u8; 32],
+        claim_deadline: Timestamp::from_timestamp_millis(EXPIRY),
+    };
+    assert_eq!(
+        w.reject(
+            DATA,
+            "settleWithVoucher",
+            &SettleWithVoucherParams {
+                voucher: v2,
+                signatures: sign_voucher(&v2, 44),
+            },
+            Amount::zero(),
+        ),
+        ContractError::Inactive
+    );
 }

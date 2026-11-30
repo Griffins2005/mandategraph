@@ -41,7 +41,7 @@ Do not run `deploy.sh` again. It would fund another root. `refund.sh` is safe to
 
 ## Deploying v2 with distinct role accounts
 
-When ready to deploy the hardened v2 contract (`contracts/mandate/src`) alongside a fresh instance name (`mandategraph_v2`), use `contracts/mandate/deploy_v2.sh`. It is **dry-run by default**, refuses to overwrite the v1 `mandategraph` name, and requires **four distinct Concordium testnet accounts** (`owner`, `orchestrator`, `worker`, `evaluator`):
+When ready to deploy the hardened v2 contract (`contracts/mandate/src`) alongside a fresh instance name (`mandategraph_v2`), use `contracts/mandate/deploy_v2.sh`. It is **dry-run by default**, refuses to overwrite the v1 `mandategraph` name, and requires **four distinct Concordium testnet accounts** (`owner`, `orchestrator`, `worker`, `evaluator`) — scripting the full 11-step proof lifecycle (build, deploy, init, register agents, fund root, delegate, reject 50 CCD overspend, reject unauthorized evaluator substitution, settle / `settleWithVoucher`, revoke & assert premature close blocked inside `claim_grace_ms`, wait & reclaim to `0 CCD`, and reconcile via `verify_v2.sh`):
 
 ```sh
 cd contracts/mandate

@@ -185,13 +185,17 @@ class Ledger:
             require(budget <= p.available, 'budget exceeded')
             require(p.active_children < MAX_CHILDREN_PER_MANDATE, 'too many children')
             require(self._depth(parent) < MAX_DEPTH, 'depth exceeded')
+            require(
+                evaluator is None or evaluator == p.evaluator,
+                'evaluator substitution not authorized',
+            )
             grace = p.claim_grace if claim_grace is None else claim_grace
             require(type(grace) is int and 0 <= grace <= p.claim_grace, 'claim grace exceeded')
             key = self._create(
                 parent,
                 actor,
                 holder,
-                evaluator or p.evaluator,
+                p.evaluator,
                 scope,
                 budget,
                 expires,

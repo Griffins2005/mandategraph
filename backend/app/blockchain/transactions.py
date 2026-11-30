@@ -1,22 +1,23 @@
 """Contract calls for one research workflow.
 
 Each call is the parameter a role would sign. Nothing here is submitted.
-The evaluator signs settlement. On the reference ledger the holder records it,
-but the contract only pays when the configured evaluator is the sender.
+Defaults to the v2 contract parameter schema (`evaluator`, `claim_grace_ms`);
+pass `protocol_version="v1"` only when targeting legacy v1 instances (<13175,0>).
 """
 
-from datetime import datetime, timezone
+from datetime import datetime
+import os
 
 from app.agents.research import plan
 from app.agents.roles import ANALYST, DATA, EVALUATOR, OWNER, RESEARCH
 from app.blockchain.vouchers import SettlementVoucher, iso_to_millis
-from app.deployment import CONTRACT
 from app.evidence.artifacts import digest
 from app.evidence.verification import matches
 from app.preview import preview_delegate, preview_register, preview_root, preview_settlement
 
 MICRO = 1_000_000
 SCOPE = {"read": 1, "analyze": 2}
+DEFAULT_CLAIM_GRACE_MS = 60_000
 
 
 def as_bytes(hex_hash: str) -> list[int]:
@@ -26,10 +27,19 @@ def as_bytes(hex_hash: str) -> list[int]:
     return list(raw)
 
 
-def _call(entrypoint: str, role: str, signer: str, parameter: dict | str, amount: int, decision: tuple[bool, str]) -> dict:
+def _call(
+    entrypoint: str,
+    role: str,
+    signer: str,
+    parameter: dict | str,
+    amount: int,
+    decision: tuple[bool, str],
+    protocol_version: str = "v2",
+) -> dict:
     allowed, reason = decision
     return {
         "entrypoint": entrypoint,
+        "protocol_version": protocol_version,
         "role": role,
         "signer": signer,
         "amount": amount,
@@ -40,7 +50,16 @@ def _call(entrypoint: str, role: str, signer: str, parameter: dict | str, amount
     }
 
 
-def _mandate(mandate_id: int, parent: int | None, issuer: str, holder: str, scope: int, budget: int, expires: str, delegable: bool) -> dict:
+def _mandate(
+    mandate_id: int,
+    parent: int | None,
+    issuer: str,
+    holder: str,
+    scope: int,
+    budget: int,
+    expires: str,
+    delegable: bool,
+) -> dict:
     return {
         "id": mandate_id,
         "parent": parent,
@@ -58,7 +77,65 @@ def _mandate(mandate_id: int, parent: int | None, issuer: str, holder: str, scop
     }
 
 
-def signable_plan(report: dict, expires: str, now: datetime, accounts: dict[str, str] | None = None) -> list[dict]:
+def _root_param(
+    holder: str,
+    scope: int,
+    expires: str,
+    delegable: bool,
+    *,
+    protocol_version: str,
+    evaluator: str | None = None,
+    claim_grace_ms: int = DEFAULT_CLAIM_GRACE_MS,
+) -> dict:
+    param: dict = {
+        "holder": holder,
+        "scope": scope,
+        "expires": expires,
+        "delegable": delegable,
+    }
+    if protocol_version == "v2":
+        param["evaluator"] = None if evaluator is None else {"Some": [evaluator]}
+        param["claim_grace_ms"] = claim_grace_ms
+    return param
+
+
+def _delegate_param(
+    parent: int,
+    holder: str,
+    scope: int,
+    budget: int,
+    expires: str,
+    delegable: bool,
+    *,
+    protocol_version: str,
+    evaluator: str | None = None,
+    claim_grace_ms: int = DEFAULT_CLAIM_GRACE_MS,
+) -> dict:
+    param: dict = {
+        "parent": parent,
+        "holder": holder,
+        "scope": scope,
+        "budget": budget,
+        "expires": expires,
+        "delegable": delegable,
+    }
+    if protocol_version == "v2":
+        param["evaluator"] = None if evaluator is None else {"Some": [evaluator]}
+        param["claim_grace_ms"] = claim_grace_ms
+    return param
+
+
+def signable_plan(
+    report: dict,
+    expires: str,
+    now: datetime,
+    accounts: dict[str, str] | None = None,
+    *,
+    protocol_version: str = "v2",
+    claim_grace_ms: int = DEFAULT_CLAIM_GRACE_MS,
+) -> list[dict]:
+    if protocol_version not in ("v1", "v2"):
+        raise ValueError(f"unsupported protocol_version: {protocol_version!r}")
     bound = accounts or {}
 
     def account(role: str) -> str:
@@ -66,6 +143,7 @@ def signable_plan(report: dict, expires: str, now: datetime, accounts: dict[str,
 
     owner = account(OWNER)
     research = account(RESEARCH)
+    evaluator = account(EVALUATOR)
     agents: set[str] = set()
     mandates: list[dict] = []
     receipts: set[tuple[int, ...]] = set()
@@ -74,7 +152,7 @@ def signable_plan(report: dict, expires: str, now: datetime, accounts: dict[str,
     for role in (RESEARCH, DATA, ANALYST):
         holder = account(role)
         decision = preview_register(owner, holder, owner, agents)
-        calls.append(_call("registerAgent", OWNER, owner, holder, 0, decision))
+        calls.append(_call("registerAgent", OWNER, owner, holder, 0, decision, protocol_version))
         if decision[0]:
             agents.add(holder)
 
@@ -85,9 +163,18 @@ def signable_plan(report: dict, expires: str, now: datetime, accounts: dict[str,
             "createRoot",
             OWNER,
             owner,
-            {"holder": research, "scope": root_scope, "expires": expires, "delegable": True},
+            _root_param(
+                research,
+                root_scope,
+                expires,
+                True,
+                protocol_version=protocol_version,
+                evaluator=None,
+                claim_grace_ms=claim_grace_ms,
+            ),
             100 * MICRO,
             decision,
+            protocol_version,
         )
     )
     if decision[0]:
@@ -104,16 +191,20 @@ def signable_plan(report: dict, expires: str, now: datetime, accounts: dict[str,
                 "delegate",
                 RESEARCH,
                 research,
-                {
-                    "parent": 1,
-                    "holder": holder,
-                    "scope": scope,
-                    "budget": job["budget"],
-                    "expires": expires,
-                    "delegable": False,
-                },
+                _delegate_param(
+                    1,
+                    holder,
+                    scope,
+                    job["budget"],
+                    expires,
+                    False,
+                    protocol_version=protocol_version,
+                    evaluator=None,
+                    claim_grace_ms=claim_grace_ms,
+                ),
                 0,
                 decision,
+                protocol_version,
             )
         )
         if decision[0]:
@@ -129,16 +220,20 @@ def signable_plan(report: dict, expires: str, now: datetime, accounts: dict[str,
             "delegate",
             RESEARCH,
             research,
-            {
-                "parent": 1,
-                "holder": account(DATA),
-                "scope": SCOPE["read"],
-                "budget": 50 * MICRO,
-                "expires": expires,
-                "delegable": False,
-            },
+            _delegate_param(
+                1,
+                account(DATA),
+                SCOPE["read"],
+                50 * MICRO,
+                expires,
+                False,
+                protocol_version=protocol_version,
+                evaluator=None,
+                claim_grace_ms=claim_grace_ms,
+            ),
             0,
             extra,
+            protocol_version,
         )
     )
 
@@ -148,7 +243,6 @@ def signable_plan(report: dict, expires: str, now: datetime, accounts: dict[str,
         evidence = as_bytes(artifact["hash"])
         receipt = tuple(as_bytes(digest(f"{job['name']}:{artifact['hash']}")))
         verified = matches(job["name"], artifact["text"], evidence, receipt)
-        evaluator = account(EVALUATOR)
         decision = preview_settlement(
             evaluator,
             evaluator,
@@ -176,6 +270,7 @@ def signable_plan(report: dict, expires: str, now: datetime, accounts: dict[str,
                 },
                 0,
                 decision,
+                protocol_version,
             )
         )
         if decision[0]:
@@ -183,21 +278,99 @@ def signable_plan(report: dict, expires: str, now: datetime, accounts: dict[str,
     return calls
 
 
+def vouchers_from_snapshot(
+    snapshot,
+    claims: list[dict],
+    claim_deadline: str,
+    *,
+    contract_index: int,
+    contract_subindex: int = 0,
+) -> list[dict]:
+    """Construct v2 `settleWithVoucher` payloads strictly from finalized v2 on-chain state.
+
+    Refuses to target v1 contracts and validates every claim against the real finalized
+    mandate id, holder, evaluator, scope, closed status, and available balance.
+    """
+    if getattr(snapshot, "version", "v1") != "v2":
+        raise ValueError(
+            f"settleWithVoucher requires a v2 contract (snapshot reports version={getattr(snapshot, 'version', 'v1')!r})"
+        )
+    by_id = {int(m["id"]): m for m in snapshot.mandates}
+    deadline_ms = iso_to_millis(claim_deadline)
+    out = []
+    for claim in claims:
+        mid = int(claim["mandate_id"])
+        mandate = by_id.get(mid)
+        if mandate is None:
+            raise ValueError(f"mandate {mid} not found in finalized snapshot")
+        if mandate.get("closed"):
+            raise ValueError(f"mandate {mid} is already closed")
+        op = int(claim["operation"])
+        if op == 0 or (op & int(mandate["scope"])) != op:
+            raise ValueError(f"operation {op} outside mandate {mid} scope {mandate['scope']}")
+        cost = int(claim["cost"])
+        if cost <= 0 or cost > int(mandate["available"]):
+            raise ValueError(f"cost {cost} exceeds mandate {mid} available {mandate['available']}")
+        evaluator = mandate.get("evaluator")
+        if not evaluator:
+            raise ValueError(f"mandate {mid} missing v2 evaluator field")
+        voucher = SettlementVoucher(
+            contract_index=contract_index,
+            contract_subindex=contract_subindex,
+            mandate_id=mid,
+            operation=op,
+            cost=cost,
+            receipt=bytes.fromhex(claim["receipt_hex"]),
+            evidence=bytes.fromhex(claim["evidence_hex"]),
+            claim_deadline_ms=deadline_ms,
+        )
+        out.append(
+            voucher.signing_request(
+                evaluator=str(evaluator),
+                submitter=str(mandate["holder"]),
+                preview_only=False,
+                target_contract_version="v2",
+            )
+        )
+    return out
+
+
 def voucher_plan(
     report: dict,
     claim_deadline: str,
     accounts: dict[str, str] | None = None,
     contract_index: int | None = None,
-    contract_subindex: int | None = None,
+    contract_subindex: int = 0,
+    *,
+    contract_version: str = "v2",
 ) -> list[dict]:
-    """Build unsigned v2 `settleWithVoucher` signing requests for each verified job."""
+    """Build unsigned v2 `settleWithVoucher` preview signing requests for a workflow.
+
+    Refuses to target a v1 contract. Never defaults to the deployed v1 contract <13175,0>:
+    uses `MANDATEGRAPH_V2_CONTRACT_INDEX` if configured, otherwise marks payloads
+    `preview_only=True` with placeholder index 0 until a v2 contract is deployed.
+    """
+    if contract_version != "v2":
+        raise ValueError(
+            f"settleWithVoucher requires a v2 contract (refusing to build voucher for {contract_version!r})"
+        )
     bound = accounts or {}
 
     def account(role: str) -> str:
         return bound.get(role, role)
 
-    idx = CONTRACT["index"] if contract_index is None else contract_index
-    sub = CONTRACT["subindex"] if contract_subindex is None else contract_subindex
+    if contract_index is None:
+        env_idx = os.environ.get("MANDATEGRAPH_V2_CONTRACT_INDEX")
+        if env_idx is not None and env_idx.strip().isdigit():
+            idx = int(env_idx.strip())
+            preview_only = False
+        else:
+            idx = 0
+            preview_only = True
+    else:
+        idx = contract_index
+        preview_only = False
+
     deadline_ms = iso_to_millis(claim_deadline)
     evaluator = account(EVALUATOR)
     artifacts = {item["role"]: item for item in report["artifacts"]}
@@ -209,7 +382,7 @@ def voucher_plan(
         receipt_bytes = bytes.fromhex(digest(f"{job['name']}:{artifact['hash']}"))
         voucher = SettlementVoucher(
             contract_index=idx,
-            contract_subindex=sub,
+            contract_subindex=contract_subindex,
             mandate_id=index + 2,
             operation=SCOPE[job["operation"]],
             cost=job["budget"],
@@ -217,5 +390,12 @@ def voucher_plan(
             evidence=evidence_bytes,
             claim_deadline_ms=deadline_ms,
         )
-        requests.append(voucher.signing_request(evaluator=evaluator, submitter=account(job["holder"])))
+        requests.append(
+            voucher.signing_request(
+                evaluator=evaluator,
+                submitter=account(job["holder"]),
+                preview_only=preview_only,
+                target_contract_version="v2",
+            )
+        )
     return requests

@@ -79,10 +79,11 @@ Every reachable state \(S\) MUST satisfy:
    \[B = \sum_{r \in \text{roots}(M)} (r.\text{budget} - r.\text{refunded}) - \sum_{m \in M,\; \neg m.\text{closed}} m.\text{settled} - \sum_{r \in \text{roots}(M),\; r.\text{closed}} r.\text{settled}\]
 4. **Closed-Root Completeness:**
    \[\forall r \in \text{roots}(M):\; r.\text{closed} \implies r.\text{allocated} = 0 \land r.\text{active\_children} = 0 \land r.\text{settled} + r.\text{refunded} = r.\text{budget}\]
-5. **Authority Monotonicity:** For every child \(c\) with parent \(p\):
+5. **Authority & Evaluator Monotonicity:** For every child \(c\) with parent \(p\):
    - \(c.\text{scope} \ne 0 \land (c.\text{scope} \,\&\, p.\text{scope}) = c.\text{scope}\)
    - \(c.\text{expires} \le p.\text{expires}\)
    - \(c.\text{claim\_grace\_ms} \le p.\text{claim\_grace\_ms}\)
+   - \(c.\text{evaluator} = p.\text{evaluator}\) (mandatory evaluator inheritance; only `owner` may appoint a per-root evaluator on `createRoot`, and any `delegate` supplying `Some(ev)` with `ev != p.evaluator` rejects with `Unauthorized`)
    - \(\text{depth}(c) = \text{depth}(p) + 1 \le \text{MAX\_DEPTH}\)
 6. **Fan-Out & Dust Bounds:**
    - \(\forall m \in M:\; m.\text{budget} \ge \text{MIN\_MANDATE\_BUDGET}\)
@@ -110,16 +111,25 @@ signing_bytes = "MANDATEGRAPH:V2\0" || serial(SettlementVoucher {
 
 `settleWithVoucher` accepts `{ voucher, signatures: AccountSignatures }` from `mandate.holder` or `mandate.evaluator`, checks:
 - `voucher.contract == ctx.self_address()` (blocks cross-contract replay),
-- `now <= voucher.claim_deadline` (bounds voucher lifetime),
+- `now <= voucher.claim_deadline` (bounds voucher lifetime; JSON RFC-3339 timestamps MUST preserve exact millisecond precision so JSON and 124-byte signing payloads match byte-for-byte),
 - `host.check_account_signature(mandate.evaluator, &signatures, &signing_bytes) == Ok(true)` (verifies against the evaluator’s full on-chain Concordium account access structure, including multi-key thresholds),
 and then applies the exact settlement rules and CCD transfer to `mandate.holder`.
+
+### Revocation Grace-Window Guarantee Boundary
+
+The bounded `claim_grace_ms` window gives a revoked worker time to submit an already-authorized settlement (or obtain evaluator approval before `close` sweeps funds), **subject to explicit limits**:
+- If `claim_grace_ms == 0`, revocation terminates settlement immediately.
+- Expiration (`now >= expires`) always caps settlement, even if `revoked_at + claim_grace_ms` would extend later.
+- Any ancestor with a shorter effective window (`expires` or `revoked_at + claim_grace_ms`) shortens descendant settlement windows.
+- The contract cannot force a non-cooperative evaluator to sign a voucher, and does not prove on-chain whether off-chain work finished strictly before `revoked_at`.
 
 ## 6. Adversarial Threat Matrix
 
 | Adversary | Attack | Mitigation |
 | :--- | :--- | :--- |
 | Malicious delegator | Split 100 CCD into thousands of 1-microCCD children to make `close` cost more NRG than the refund. | `MIN_MANDATE_BUDGET` + `MAX_CHILDREN_PER_MANDATE` cap child count and guarantee bounded close cost. |
-| Front-running owner/issuer | Wait for work delivery, then front-run `revoke(root)` to deny payout while keeping the deliverable. | Two-phase revocation: `revoke` immediately blocks new `delegate`, while `settle` / `settleWithVoucher` remain valid for `claim_grace_ms`. |
+| Colluding orchestrator | Appoint a colluding evaluator on a delegated child mandate to bypass the owner's evaluation policy. | Mandatory evaluator inheritance (`E_child == E_parent`): `delegate` rejects any `Some(ev)` with `ev != parent.evaluator` (`Unauthorized`). |
+| Front-running owner/issuer | Wait for work delivery, then front-run `revoke(root)` to deny payout while keeping the deliverable. | Two-phase revocation: `revoke` immediately blocks new `delegate`, while `settle` / `settleWithVoucher` remain valid for `claim_grace_ms` (subject to expiry and ancestor bounds). |
 | Replaying holder | Reuse a signed voucher on the same mandate or on another deployed MandateGraph instance. | `receipt` set blocks same-contract replay; `voucher.contract == ctx.self_address()` + domain prefix block cross-contract replay. |
 | Compromised / wrong evaluator | Submit a voucher signed by a non-evaluator account or for another mandate’s evaluator. | `check_account_signature` binds strictly to `mandate.evaluator`. |
 | Unregistered / escalated caller | Delegate past scope, expiry, grace window, depth 8, or unreserved balance. | Enforced atomically on-chain before any state mutation or transfer; failures roll back completely. |

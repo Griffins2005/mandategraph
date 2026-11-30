@@ -308,11 +308,13 @@ function WorkflowRun() {
           {(report.vouchers ?? []).map((item) => (
             <p key={`voucher-${item.voucher.mandate_id}`} className="ok">
               <strong>
-                v2 voucher · mandate {item.voucher.mandate_id} · {ccd(item.voucher.cost)}
+                v2 voucher{item.preview_only ? " (preview)" : ""} · mandate {item.voucher.mandate_id} ·{" "}
+                {ccd(item.voucher.cost)}
               </strong>
               <span>
                 Evaluator {item.evaluator} signs 124 B payload ({item.signing_bytes_hex.slice(0, 20)}…) for submitter{" "}
-                {item.submitter}. Status: {item.status}.
+                {item.submitter}. Status: {item.status}
+                {item.preview_only ? " (target v2 contract not yet deployed)." : "."}
               </span>
             </p>
           ))}

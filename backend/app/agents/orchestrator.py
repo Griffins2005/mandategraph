@@ -143,8 +143,8 @@ def run(clock=None) -> dict:
     bindings = load_bindings()
     bound_map = address_map(bindings)
     report["bindings"] = bindings
-    report["calls"] = prepare(signable_plan(report, expires_at, opened, bound_map))
-    report["vouchers"] = voucher_plan(report, expires_at, bound_map)
+    report["calls"] = prepare(signable_plan(report, expires_at, opened, bound_map, protocol_version="v2"))
+    report["vouchers"] = voucher_plan(report, expires_at, bound_map, contract_version="v2")
     return report
 
 
