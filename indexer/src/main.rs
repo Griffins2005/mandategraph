@@ -100,15 +100,38 @@ struct ReplayOutput {
 }
 
 #[derive(Serialize)]
+struct TransferView {
+    from: ContractRef,
+    to: String,
+    amount_micro_ccd: String,
+}
+
+#[derive(Serialize)]
 struct LocateOutput {
     hash: String,
-    block_hash: String,
-    block_height: u64,
+    status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    block_hash: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    block_height: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    block_time: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sender: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    contract: Option<ContractRef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    entrypoint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    amount_micro_ccd: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parameter_hex: Option<String>,
     ok: bool,
     cost_micro_ccd: String,
     energy: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     reject_code: Option<i32>,
+    transfers: Vec<TransferView>,
     events: Vec<DecodedEvent>,
 }
 
@@ -505,14 +528,57 @@ async fn cmd_locate(
 ) -> Result<LocateOutput> {
     let hash = TransactionHash::from_str(tx_hex).context("invalid transaction hash")?;
     let status = client.get_block_item_status(&hash).await?;
-    let TransactionStatus::Finalized(outcomes) = status else {
-        bail!("transaction is not finalized");
+    let (block_hash, summary) = match status {
+        TransactionStatus::Finalized(outcomes) => {
+            let (&bh, sum) = outcomes
+                .iter()
+                .next()
+                .ok_or_else(|| anyhow::anyhow!("empty finalized map"))?;
+            (bh, sum.clone())
+        }
+        TransactionStatus::Committed(_) => {
+            return Ok(LocateOutput {
+                hash: hash.to_string(),
+                status: "committed".to_string(),
+                block_hash: None,
+                block_height: None,
+                block_time: None,
+                sender: None,
+                contract: None,
+                entrypoint: None,
+                amount_micro_ccd: None,
+                parameter_hex: None,
+                ok: false,
+                cost_micro_ccd: "0".to_string(),
+                energy: 0,
+                reject_code: None,
+                transfers: Vec::new(),
+                events: Vec::new(),
+            });
+        }
+        TransactionStatus::Received => {
+            return Ok(LocateOutput {
+                hash: hash.to_string(),
+                status: "received".to_string(),
+                block_hash: None,
+                block_height: None,
+                block_time: None,
+                sender: None,
+                contract: None,
+                entrypoint: None,
+                amount_micro_ccd: None,
+                parameter_hex: None,
+                ok: false,
+                cost_micro_ccd: "0".to_string(),
+                energy: 0,
+                reject_code: None,
+                transfers: Vec::new(),
+                events: Vec::new(),
+            });
+        }
     };
-    let (&block_hash, summary) = outcomes
-        .iter()
-        .next()
-        .ok_or_else(|| anyhow::anyhow!("empty finalized map"))?;
     let info = client.get_block_info(block_hash).await?.response;
+    let block_time = info.block_slot_time.to_rfc3339();
     let at = summary
         .details
         .as_known()
@@ -520,27 +586,82 @@ async fn cmd_locate(
         .ok_or_else(|| anyhow::anyhow!("not an account transaction"))?;
 
     let mut events = Vec::new();
+    let mut transfers = Vec::new();
     let mut reject_code = None;
     let mut ok = true;
+    let mut contract = None;
+    let mut entrypoint = None;
+    let mut amount_micro_ccd = None;
+    let mut parameter_hex = None;
+
     if let Some(effects) = at.effects.as_known() {
         match effects {
+            AccountTransactionEffects::ContractInitialized { data } => {
+                contract = Some(ContractRef {
+                    index: data.address.index,
+                    subindex: data.address.subindex,
+                });
+                entrypoint = Some("init".to_string());
+                amount_micro_ccd = Some(data.amount.micro_ccd().to_string());
+                for raw in &data.events {
+                    if let Ok(ev) = decode_event(version, raw.as_ref()) {
+                        events.push(ev);
+                    }
+                }
+            }
             AccountTransactionEffects::ContractUpdateIssued { effects } => {
                 for item in effects {
-                    if let Upward::Known(ContractTraceElement::Updated { data }) = item {
-                        for raw in &data.events {
-                            if let Ok(ev) = decode_event(version, raw.as_ref()) {
-                                events.push(ev);
+                    match item {
+                        Upward::Known(ContractTraceElement::Updated { data }) => {
+                            if contract.is_none() {
+                                contract = Some(ContractRef {
+                                    index: data.address.index,
+                                    subindex: data.address.subindex,
+                                });
+                                let rn = data.receive_name.as_receive_name().get_chain_name();
+                                entrypoint = Some(
+                                    rn.strip_prefix("mandate.").unwrap_or(rn).to_string(),
+                                );
+                                amount_micro_ccd = Some(data.amount.micro_ccd().to_string());
+                                parameter_hex = Some(hex::encode(data.message.as_ref()));
+                            }
+                            for raw in &data.events {
+                                if let Ok(ev) = decode_event(version, raw.as_ref()) {
+                                    events.push(ev);
+                                }
                             }
                         }
+                        Upward::Known(ContractTraceElement::Transferred { from, amount, to }) => {
+                            transfers.push(TransferView {
+                                from: ContractRef {
+                                    index: from.index,
+                                    subindex: from.subindex,
+                                },
+                                to: to.to_string(),
+                                amount_micro_ccd: amount.micro_ccd().to_string(),
+                            });
+                        }
+                        _ => {}
                     }
                 }
             }
             AccountTransactionEffects::None { reject_reason, .. } => {
                 ok = false;
-                if let Upward::Known(RejectReason::RejectedReceive { reject_reason, .. }) =
-                    reject_reason
+                if let Upward::Known(RejectReason::RejectedReceive {
+                    reject_reason: code,
+                    contract_address,
+                    receive_name,
+                    parameter,
+                }) = reject_reason
                 {
-                    reject_code = Some(*reject_reason);
+                    reject_code = Some(*code);
+                    contract = Some(ContractRef {
+                        index: contract_address.index,
+                        subindex: contract_address.subindex,
+                    });
+                    let rn = receive_name.as_receive_name().get_chain_name();
+                    entrypoint = Some(rn.strip_prefix("mandate.").unwrap_or(rn).to_string());
+                    parameter_hex = Some(hex::encode(parameter.as_ref()));
                 }
             }
             _ => {}
@@ -549,12 +670,20 @@ async fn cmd_locate(
 
     Ok(LocateOutput {
         hash: hash.to_string(),
-        block_hash: block_hash.to_string(),
-        block_height: info.block_height.height,
+        status: "finalized".to_string(),
+        block_hash: Some(block_hash.to_string()),
+        block_height: Some(info.block_height.height),
+        block_time: Some(block_time),
+        sender: Some(at.sender.to_string()),
+        contract,
+        entrypoint,
+        amount_micro_ccd,
+        parameter_hex,
         ok,
         cost_micro_ccd: at.cost.micro_ccd().to_string(),
         energy: summary.energy_cost.energy,
         reject_code,
+        transfers,
         events,
     })
 }

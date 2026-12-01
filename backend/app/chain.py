@@ -7,7 +7,7 @@ import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from app.deployment import CONTRACT, TRANSACTIONS
+from app.deployment import CONTRACT, TRANSACTIONS, DeploymentConfig, load_deployment, verify_snapshot_matches_deployment
 
 REPO = Path(__file__).resolve().parents[2]
 SCHEMA = REPO / "contracts" / "mandate" / ".deploy" / "schema.bin"
@@ -31,6 +31,10 @@ class Snapshot:
     cached: bool = False
     version: str = "v1"
     source: str = "concordium-client"
+    contract_index: int = CONTRACT["index"]
+    contract_subindex: int = CONTRACT["subindex"]
+    module: str = CONTRACT["module"]
+    totals: dict | None = None
 
 
 def strip_ansi(text: str) -> str:
@@ -135,30 +139,36 @@ def load_snapshot() -> Snapshot:
     return snapshot
 
 
-def _read_snapshot(run=None) -> Snapshot:
+def _read_snapshot(run=None, deployment: DeploymentConfig | None = None) -> Snapshot:
+    cfg = deployment or load_deployment()
     if run is None:
-        try:
-            from app.blockchain.indexer import fetch_snapshot, find_binary
+        from app.blockchain.indexer import fetch_snapshot, find_binary
 
-            if find_binary() is not None:
-                data = fetch_snapshot(
-                    contract_index=CONTRACT["index"],
-                    subindex=CONTRACT["subindex"],
-                )
-                return Snapshot(
-                    balance=data["balance"],
-                    mandates=data["mandates"],
-                    block=data["block"],
-                    version=data["version"],
-                    source=data["source"],
-                )
-        except Exception:
-            pass
+        if find_binary() is not None:
+            data = fetch_snapshot(
+                contract_index=cfg.contract_index,
+                subindex=cfg.contract_subindex,
+                endpoint=cfg.endpoint,
+            )
+            if deployment is not None:
+                verify_snapshot_matches_deployment(data, cfg)
+            return Snapshot(
+                balance=data["balance"],
+                mandates=data["mandates"],
+                block=data["block"],
+                version=data["version"],
+                source=data["source"],
+                contract_index=cfg.contract_index,
+                contract_subindex=cfg.contract_subindex,
+                module=data.get("module") or cfg.module_ref,
+                totals=data.get("totals"),
+            )
         run = _run
-    if not SCHEMA.is_file():
-        raise FileNotFoundError(f"Missing schema at {SCHEMA}")
+    schema = cfg.schema_path if deployment is not None else SCHEMA
+    if not schema.is_file():
+        raise FileNotFoundError(f"Missing schema at {schema}")
     block = finalized_block(run([*GRPC, "consensus", "status"]))
-    shown = run([*GRPC, "contract", "show", "mandategraph", "--block", block])
+    shown = run([*GRPC, "contract", "show", cfg.contract_name, "--block", block])
     balance = parse_balance(shown)
     mandates = []
     with tempfile.TemporaryDirectory(prefix="mandategraph-") as directory:
@@ -170,13 +180,13 @@ def _read_snapshot(run=None) -> Snapshot:
                     *GRPC,
                     "contract",
                     "invoke",
-                    "mandategraph",
+                    cfg.contract_name,
                     "--entrypoint",
                     "getMandate",
                     "--parameter-json",
                     str(parameter),
                     "--schema",
-                    str(SCHEMA),
+                    str(schema),
                     "--energy",
                     "10000",
                     "--block",
@@ -191,7 +201,15 @@ def _read_snapshot(run=None) -> Snapshot:
             mandates.append(normalize(mandate_id, raw))
         else:
             raise ValueError(f"mandate scan stopped at {MAX_MANDATES} without UnknownMandate")
-    return Snapshot(balance=balance, mandates=mandates, block=block)
+    return Snapshot(
+        balance=balance,
+        mandates=mandates,
+        block=block,
+        version=cfg.protocol_version,
+        contract_index=cfg.contract_index,
+        contract_subindex=cfg.contract_subindex,
+        module=cfg.module_ref,
+    )
 
 
 def graph_payload(snapshot: Snapshot) -> dict:

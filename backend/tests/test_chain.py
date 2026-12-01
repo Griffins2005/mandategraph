@@ -1,10 +1,13 @@
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import app.chain as chain
 from app.chain import Snapshot, _read_snapshot, finalized_block, graph_payload, parse_balance
 
 STATUS = """
@@ -56,7 +59,11 @@ class ChainReadTests(unittest.TestCase):
                 )
             return "UnknownMandate"
 
-        snapshot = _read_snapshot(run)
+        with tempfile.TemporaryDirectory() as directory:
+            fake_schema = Path(directory) / "schema.bin"
+            fake_schema.write_bytes(b"\x00")
+            with patch.object(chain, "SCHEMA", fake_schema):
+                snapshot = _read_snapshot(run)
         self.assertEqual(snapshot.balance, 0)
         self.assertEqual(len(snapshot.mandates), 1)
         self.assertEqual(paths[0], paths[1])

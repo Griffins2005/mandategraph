@@ -68,7 +68,7 @@ def normalize_mandate(raw: dict) -> dict:
         "revoked": bool(raw["revoked"]),
         "closed": bool(raw["closed"]),
     }
-    for optional in ("evaluator", "active_children", "claim_grace_ms", "revoked_at"):
+    for optional in ("evaluator", "active_children", "open_descendants", "claim_grace_ms", "revoked_at"):
         if optional in raw and raw[optional] is not None:
             out[optional] = raw[optional]
     return out
@@ -96,6 +96,8 @@ def fetch_snapshot(
     )
     return {
         "version": raw.get("version", "v1"),
+        "module": raw.get("module", ""),
+        "contract": raw.get("contract", {"index": contract_index, "subindex": subindex}),
         "block": raw["block"],
         "balance": int(raw["balance"]),
         "mandates": [normalize_mandate(m) for m in raw.get("mandates", [])],

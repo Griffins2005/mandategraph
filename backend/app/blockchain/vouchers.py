@@ -175,13 +175,18 @@ class SettlementVoucher:
         *,
         preview_only: bool = False,
         target_contract_version: str = "v2",
+        snapshot_block: str | None = None,
     ) -> dict:
         """Unsigned request bundle for external evaluator signing (never reads keys)."""
+        executable = (not preview_only) and bool(snapshot_block) and target_contract_version == "v2"
         return {
             "entrypoint": "settleWithVoucher",
             "status": "awaiting_evaluator_signature",
             "target_contract_version": target_contract_version,
             "preview_only": preview_only,
+            "executable": executable,
+            "mandate_id_source": "finalized_onchain_state" if executable else "simulated_fixture",
+            "snapshot_block": snapshot_block,
             "evaluator": evaluator,
             "submitter": submitter,
             "submitted": False,
@@ -189,3 +194,57 @@ class SettlementVoucher:
             "signing_bytes_hex": self.signing_bytes().hex(),
             "voucher": self.to_contract_json(),
         }
+
+
+def assert_executable_voucher(request: dict) -> SettlementVoucher:
+    """Reject any simulated/preview/non-v2 voucher before signing or submission."""
+    if request.get("preview_only") is not False:
+        raise ValueError("refusing to sign or execute a preview/simulated voucher")
+    if request.get("executable") is not True:
+        raise ValueError("voucher request is not marked executable from finalized v2 state")
+    if request.get("mandate_id_source") != "finalized_onchain_state":
+        raise ValueError(f"untrusted mandate_id_source: {request.get('mandate_id_source')!r}")
+    if request.get("target_contract_version") != "v2":
+        raise ValueError(
+            f"vouchers require target_contract_version='v2', got {request.get('target_contract_version')!r}"
+        )
+    block = str(request.get("snapshot_block") or "")
+    if len(block) != 64 or any(c not in "0123456789abcdefABCDEF" for c in block):
+        raise ValueError("executable voucher must carry a 64-hex finalized snapshot_block")
+    voucher = SettlementVoucher.from_contract_json(request["voucher"])
+    if voucher.signing_bytes().hex() != request.get("signing_bytes_hex"):
+        raise ValueError("voucher JSON does not match signing_bytes_hex")
+    return voucher
+
+
+def validate_account_signatures(signatures: dict) -> dict:
+    """Validate Concordium `AccountSignatures` JSON schema: `{cred_idx: {key_idx: 128-hex}}`."""
+    if not isinstance(signatures, dict) or not signatures:
+        raise ValueError("signatures must be a non-empty object mapping credential indices to key signatures")
+    normalized: dict[str, dict[str, str]] = {}
+    for cred_idx, cred_sigs in signatures.items():
+        if not str(cred_idx).isdigit() or not (0 <= int(cred_idx) <= 255):
+            raise ValueError(f"invalid credential index: {cred_idx!r}")
+        if not isinstance(cred_sigs, dict) or not cred_sigs:
+            raise ValueError(f"credential {cred_idx} must contain at least one key signature")
+        norm_keys: dict[str, str] = {}
+        for key_idx, sig_hex in cred_sigs.items():
+            if not str(key_idx).isdigit() or not (0 <= int(key_idx) <= 255):
+                raise ValueError(f"invalid key index: {key_idx!r}")
+            if not isinstance(sig_hex, str) or len(sig_hex) != 128:
+                raise ValueError(
+                    f"Ed25519 signature for ({cred_idx},{key_idx}) must be 64 bytes (128 hex chars)"
+                )
+            bytes.fromhex(sig_hex)
+            norm_keys[str(int(key_idx))] = sig_hex.lower()
+        normalized[str(int(cred_idx))] = norm_keys
+    return normalized
+
+
+def format_voucher_update_param(request: dict, signatures: dict) -> dict:
+    """Build the exact JSON parameter for `mandate.settleWithVoucher` from an executable voucher + signatures."""
+    voucher = assert_executable_voucher(request)
+    return {
+        "voucher": voucher.to_contract_json(),
+        "signatures": validate_account_signatures(signatures),
+    }

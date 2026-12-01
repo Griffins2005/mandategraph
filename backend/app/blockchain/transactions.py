@@ -283,19 +283,41 @@ def vouchers_from_snapshot(
     claims: list[dict],
     claim_deadline: str,
     *,
-    contract_index: int,
+    contract_index: int | None = None,
     contract_subindex: int = 0,
-    network_id: int = NETWORK_TESTNET,
+    network_id: int | None = None,
 ) -> list[dict]:
-    """Construct v2 `settleWithVoucher` payloads strictly from finalized v2 on-chain state.
+    """Construct executable v2 `settleWithVoucher` payloads strictly from finalized v2 on-chain state.
 
-    Refuses to target v1 contracts and validates every claim against the real finalized
-    mandate id, holder, evaluator, scope, closed status, and available balance.
+    This is the SOLE path allowed to produce `executable=True` vouchers.
+    Refuses v1 snapshots, non-indexer snapshots, missing finalized block hashes,
+    and network_id mismatches against on-chain `getTotals`.
     """
     if getattr(snapshot, "version", "v1") != "v2":
         raise ValueError(
             f"settleWithVoucher requires a v2 contract (snapshot reports version={getattr(snapshot, 'version', 'v1')!r})"
         )
+    if getattr(snapshot, "source", "") != "grpc-v2-indexer":
+        raise ValueError(
+            f"executable vouchers require a verified grpc-v2-indexer snapshot (got source={getattr(snapshot, 'source', '')!r})"
+        )
+    block = str(getattr(snapshot, "block", "") or "")
+    if len(block) != 64 or any(c not in "0123456789abcdefABCDEF" for c in block):
+        raise ValueError("executable vouchers require a 64-hex finalized snapshot block hash")
+
+    idx = getattr(snapshot, "contract_index", None) if contract_index is None else contract_index
+    if idx is None or idx <= 0:
+        raise ValueError("executable vouchers require a deployed v2 contract_index > 0")
+
+    totals = getattr(snapshot, "totals", None)
+    if isinstance(totals, dict) and "network_id" in totals:
+        onchain_net = int(totals["network_id"])
+        if network_id is not None and network_id != onchain_net:
+            raise ValueError(f"network_id mismatch: caller passed {network_id}, on-chain totals report {onchain_net}")
+        resolved_net = onchain_net
+    else:
+        resolved_net = NETWORK_TESTNET if network_id is None else network_id
+
     by_id = {int(m["id"]): m for m in snapshot.mandates}
     deadline_ms = iso_to_millis(claim_deadline)
     out = []
@@ -316,8 +338,8 @@ def vouchers_from_snapshot(
         if not evaluator:
             raise ValueError(f"mandate {mid} missing v2 evaluator field")
         voucher = SettlementVoucher(
-            network_id=network_id,
-            contract_index=contract_index,
+            network_id=resolved_net,
+            contract_index=idx,
             contract_subindex=contract_subindex,
             mandate_id=mid,
             operation=op,
@@ -332,6 +354,7 @@ def vouchers_from_snapshot(
                 submitter=str(mandate["holder"]),
                 preview_only=False,
                 target_contract_version="v2",
+                snapshot_block=block,
             )
         )
     return out
@@ -347,11 +370,11 @@ def voucher_plan(
     contract_version: str = "v2",
     network_id: int = NETWORK_TESTNET,
 ) -> list[dict]:
-    """Build unsigned v2 `settleWithVoucher` preview signing requests for a workflow.
+    """Build NON-EXECUTABLE simulated v2 voucher previews for offline reference workflows.
 
-    Refuses to target a v1 contract. Never defaults to the deployed v1 contract <13175,0>:
-    uses `MANDATEGRAPH_V2_CONTRACT_INDEX` if configured, otherwise marks payloads
-    `preview_only=True` with placeholder index 0 until a v2 contract is deployed.
+    ALWAYS marks `preview_only=True` and `executable=False` because simulated
+    mandate IDs (`index + 2`) are not finalized on-chain state. To build an
+    executable voucher for signing or submission, use `vouchers_from_snapshot()`.
     """
     if contract_version != "v2":
         raise ValueError(
@@ -362,18 +385,7 @@ def voucher_plan(
     def account(role: str) -> str:
         return bound.get(role, role)
 
-    if contract_index is None:
-        env_idx = os.environ.get("MANDATEGRAPH_V2_CONTRACT_INDEX")
-        if env_idx is not None and env_idx.strip().isdigit():
-            idx = int(env_idx.strip())
-            preview_only = False
-        else:
-            idx = 0
-            preview_only = True
-    else:
-        idx = contract_index
-        preview_only = False
-
+    idx = 0 if contract_index is None else contract_index
     deadline_ms = iso_to_millis(claim_deadline)
     evaluator = account(EVALUATOR)
     artifacts = {item["role"]: item for item in report["artifacts"]}
@@ -398,8 +410,9 @@ def voucher_plan(
             voucher.signing_request(
                 evaluator=evaluator,
                 submitter=account(job["holder"]),
-                preview_only=preview_only,
+                preview_only=True,
                 target_contract_version="v2",
+                snapshot_block=None,
             )
         )
     return requests

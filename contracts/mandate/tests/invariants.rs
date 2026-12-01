@@ -1436,6 +1436,100 @@ fn voucher_redemption_after_revocation_honors_grace_window_and_blocks_after() {
 }
 
 #[test]
+fn measure_v2_entrypoint_nrg_and_ms_deadline_voucher_economics() {
+    let mut w = world();
+    let e_root = w
+        .update(
+            OWNER,
+            "createRoot",
+            &CreateRootParams {
+                holder: addr(PRIMARY),
+                scope: SCOPE_READ | SCOPE_ANALYZE,
+                expires: Timestamp::from_timestamp_millis(EXPIRY),
+                delegable: true,
+                evaluator: None,
+                claim_grace_ms: 5_000,
+            },
+            Amount::from_ccd(100),
+        )
+        .expect("createRoot");
+    let root: u64 = e_root.parse_return_value().expect("root id");
+
+    let e_del = w
+        .update(
+            PRIMARY,
+            "delegate",
+            &DelegateParams {
+                parent: root,
+                holder: addr(DATA),
+                scope: SCOPE_READ,
+                budget: micro(60),
+                expires: Timestamp::from_timestamp_millis(EXPIRY),
+                delegable: false,
+                evaluator: Some(addr(EVALUATOR)),
+                claim_grace_ms: 5_000,
+            },
+            Amount::zero(),
+        )
+        .expect("delegate");
+    let child: u64 = e_del.parse_return_value().expect("child id");
+
+    // Non-zero millisecond deadline (456ms) signed by evaluator and redeemed by worker!
+    let voucher = SettlementVoucher {
+        network_id: 2,
+        contract: w.contract,
+        mandate_id: child,
+        operation: SCOPE_READ,
+        cost: micro(25),
+        receipt: [0x77; 32],
+        evidence: [0x88; 32],
+        claim_deadline: Timestamp::from_timestamp_millis(NOW + 10_456),
+    };
+    assert_eq!(voucher.signing_bytes().len(), 132);
+    let e_voucher = w
+        .update(
+            DATA,
+            "settleWithVoucher",
+            &SettleWithVoucherParams {
+                voucher,
+                signatures: sign_voucher(&voucher, 44),
+            },
+            Amount::zero(),
+        )
+        .expect("settleWithVoucher with ms deadline");
+
+    let e_revoke = w
+        .update(OWNER, "revoke", &root, Amount::zero())
+        .expect("revoke");
+    w.chain
+        .tick_block_time(Duration::from_millis(5_000))
+        .expect("tick");
+    let e_close_child = w
+        .update(OWNER, "close", &child, Amount::zero())
+        .expect("close child");
+    let e_close_root = w
+        .update(OWNER, "close", &root, Amount::zero())
+        .expect("close root");
+
+    println!(
+        "V2_MEASURED_NRG: createRoot={} delegate={} settleWithVoucher={} revoke={} close_child={} close_root={}",
+        e_root.energy_used.energy,
+        e_del.energy_used.energy,
+        e_voucher.energy_used.energy,
+        e_revoke.energy_used.energy,
+        e_close_child.energy_used.energy,
+        e_close_root.energy_used.energy
+    );
+
+    assert!(e_root.energy_used.energy < 2_500);
+    assert!(e_del.energy_used.energy < 2_500);
+    assert!(e_voucher.energy_used.energy < 4_000);
+    assert!(e_close_child.energy_used.energy < 2_500);
+    assert!(e_close_root.energy_used.energy < 2_500);
+    assert_eq!(w.balance(), Amount::zero());
+}
+
+#[test]
 fn settlement_cannot_overspend_child_mandate_even_when_contract_holds_sibling_funds() {
     let mut w = world();
     let root = w.id_of(

@@ -1,3 +1,22 @@
+"""Authoritative deployment bindings and historical v1 testnet record.
+
+Preserves the closed v1 testnet deployment (<13175, 0>) verbatim while providing
+one typed `DeploymentConfig` that binds network, contract instance, module
+reference, protocol version, schema path, deployment block, and approved
+canonical signing accounts so v1 and v2 state can never be accidentally mixed.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import json
+import os
+from pathlib import Path
+
+from app.parameters import canonical_account_id, decode_concordium_account
+
+REPO = Path(__file__).resolve().parents[2]
+
 OWNER = "3N1BvFQw3cHhVxxe3fgAbA3LZtTRMZhx4WhEJpwJjXyG837Gcg"
 EVALUATOR = OWNER
 AGENTS = {OWNER}
@@ -24,3 +43,148 @@ TRANSACTIONS = [
     {"ok": True, "kind": "close", "hash": "2c69df9a3d77f00a82582bd15dfd9e25f64f53efa65ac4fd3d53377f756b2b6d", "summary": "Child closed, 35 CCD released", "detail": "10.06 CCD"},
     {"ok": True, "kind": "close", "hash": "45f9d52ff8950e0387935fb08d49bea0f7d8fd23ac06bde1208e09f4f20025ff", "summary": "Root closed, 75 CCD refunded", "detail": "11.10 CCD"},
 ]
+
+
+class DeploymentMismatchError(ValueError):
+    """Raised when on-chain contract metadata contradicts the authoritative DeploymentConfig."""
+
+
+@dataclass(frozen=True)
+class DeploymentConfig:
+    network: str
+    network_id: int
+    endpoint: str
+    contract_index: int
+    contract_subindex: int
+    contract_name: str
+    protocol_version: str
+    module_ref: str
+    schema_path: Path
+    deployment_block_height: int
+    deployment_block_hash: str = ""
+    roles: dict[str, str] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if self.network not in ("testnet", "local", "mainnet"):
+            raise ValueError(f"unsupported network: {self.network!r}")
+        if self.protocol_version not in ("v1", "v2"):
+            raise ValueError(f"unsupported protocol_version: {self.protocol_version!r}")
+        if len(self.module_ref) != 64 or any(c not in "0123456789abcdefABCDEF" for c in self.module_ref):
+            raise ValueError(f"module_ref must be a 64-hex hash, got {self.module_ref!r}")
+        if self.contract_index < 0 or self.contract_subindex < 0:
+            raise ValueError("contract index and subindex must be non-negative")
+        for role, addr in self.roles.items():
+            if decode_concordium_account(addr) is None:
+                raise ValueError(f"role {role!r} has invalid Concordium Base58Check address: {addr!r}")
+        # For v2 deployments, enforce distinct 29-byte canonical accounts across the 4 core roles.
+        if self.protocol_version == "v2" and self.roles:
+            core = [r for r in ("owner", "orchestrator", "worker", "evaluator") if r in self.roles]
+            seen: dict[bytes, str] = {}
+            for role in core:
+                cid = canonical_account_id(self.roles[role])
+                assert cid is not None
+                if cid in seen:
+                    raise ValueError(
+                        f"v2 role separation violated: {seen[cid]!r} and {role!r} alias the same 29-byte Concordium account"
+                    )
+                seen[cid] = role
+
+    def to_dict(self) -> dict:
+        return {
+            "network": self.network,
+            "network_id": self.network_id,
+            "endpoint": self.endpoint,
+            "contract": {
+                "index": self.contract_index,
+                "subindex": self.contract_subindex,
+                "name": self.contract_name,
+            },
+            "protocol_version": self.protocol_version,
+            "module_ref": self.module_ref.lower(),
+            "schema_path": str(self.schema_path),
+            "deployment_block": {
+                "height": self.deployment_block_height,
+                "hash": self.deployment_block_hash,
+            },
+            "roles": dict(self.roles),
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict, *, allow_mainnet: bool = False) -> "DeploymentConfig":
+        network = str(data["network"])
+        network_id = int(data["network_id"])
+        if (network == "mainnet" or network_id == 1) and not allow_mainnet:
+            raise ValueError("mainnet deployment configuration is blocked by default")
+        contract = data["contract"]
+        dep_block = data.get("deployment_block", {})
+        schema = Path(data["schema_path"])
+        if not schema.is_absolute():
+            schema = (REPO / schema).resolve()
+        return cls(
+            network=network,
+            network_id=network_id,
+            endpoint=str(data["endpoint"]),
+            contract_index=int(contract["index"]),
+            contract_subindex=int(contract.get("subindex", 0)),
+            contract_name=str(contract.get("name", f"<{contract['index']},{contract.get('subindex', 0)}>")),
+            protocol_version=str(data["protocol_version"]),
+            module_ref=str(data["module_ref"]).lower(),
+            schema_path=schema,
+            deployment_block_height=int(dep_block.get("height", 0)),
+            deployment_block_hash=str(dep_block.get("hash", "")),
+            roles={str(k): str(v) for k, v in data.get("roles", {}).items()},
+        )
+
+
+V1_DEPLOYMENT = DeploymentConfig(
+    network="testnet",
+    network_id=2,
+    endpoint="https://grpc.testnet.concordium.com:20000",
+    contract_index=13175,
+    contract_subindex=0,
+    contract_name="mandategraph",
+    protocol_version="v1",
+    module_ref="68085a301436910f6ad3b969804b5c7b0e4c08f954d11541a66f4abef9f17749",
+    schema_path=REPO / "contracts" / "mandate" / ".deploy" / "schema.bin",
+    deployment_block_height=51419754,
+    roles={"owner": OWNER, "evaluator": EVALUATOR},
+)
+
+
+def load_deployment(
+    path: Path | None = None,
+    *,
+    env: dict[str, str] | None = None,
+    allow_mainnet: bool = False,
+) -> DeploymentConfig:
+    """Load the authoritative deployment manifest or default to the recorded v1 testnet deployment."""
+    source_env = os.environ if env is None else env
+    manifest_path = path
+    if manifest_path is None:
+        raw = source_env.get("MANDATEGRAPH_DEPLOYMENT_FILE", "").strip()
+        if raw:
+            manifest_path = Path(raw)
+    if manifest_path is None:
+        return V1_DEPLOYMENT
+    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    return DeploymentConfig.from_dict(data, allow_mainnet=allow_mainnet)
+
+
+def verify_snapshot_matches_deployment(snapshot_data: dict, deployment: DeploymentConfig) -> None:
+    """Reject any mismatch between live on-chain instance metadata and the authoritative deployment config."""
+    actual_version = snapshot_data.get("version")
+    if actual_version != deployment.protocol_version:
+        raise DeploymentMismatchError(
+            f"protocol version mismatch: deployment expects {deployment.protocol_version!r}, on-chain reports {actual_version!r}"
+        )
+    actual_module = (snapshot_data.get("module") or "").lower()
+    if actual_module and actual_module != deployment.module_ref.lower():
+        raise DeploymentMismatchError(
+            f"module reference mismatch: deployment expects {deployment.module_ref}, on-chain reports {actual_module}"
+        )
+    totals = snapshot_data.get("totals")
+    if isinstance(totals, dict) and "network_id" in totals:
+        if int(totals["network_id"]) != deployment.network_id:
+            raise DeploymentMismatchError(
+                f"network_id mismatch: deployment expects {deployment.network_id}, on-chain getTotals reports {totals['network_id']}"
+            )

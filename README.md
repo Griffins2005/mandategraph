@@ -6,6 +6,7 @@ Verifiable authority, budget conservation, and execution provenance for recursiv
 
 - [Formal specification (v2)](docs/spec.md)
 - [Independent Security Audit & Formal Verification Report](docs/audit.md)
+- [End-to-End Correspondence, Reliability & Execution Validation](docs/execution-validation.md)
 - [Protocol](docs/protocol.md)
 - [Architecture](docs/architecture.md)
 - [Threat model](docs/threat-model.md)
@@ -22,7 +23,7 @@ The v2 Rust contract enforces:
 - **Cryptographic settlement vouchers:** per-mandate evaluators can sign domain- and network-separated 132-byte `SettlementVoucher` payloads off-chain (`network_id` + `contract` + `mandate_id` + ...); mandate holders submit `settleWithVoucher` and pay their own gas, verified natively on-chain via `host.check_account_signature`.
 - **Self-describing events & views:** embedded `event = "Event"` schema plus `getMandate`, `isAgent`, `isReceiptUsed`, and `getTotals`.
 
-- **22 Wasm invariant/exploit/NRG/golden-voucher/event-replay tests**, the **160-trace stateful differential Wasm fuzzer**, the **448,401-state bounded exhaustive BFS model checker** (`audit/model_check.py`), and **8/8 security mutation testing** (`audit/mutate_contract.py`):
+- **23 Wasm invariant/exploit/NRG/golden-voucher/event-replay tests**, the **160-trace stateful differential Wasm fuzzer**, the **448,401-state bounded exhaustive BFS model checker** (`audit/model_check.py`), and **8/8 security mutation testing** (`audit/mutate_contract.py`):
 
 ```sh
 cd contracts/mandate
