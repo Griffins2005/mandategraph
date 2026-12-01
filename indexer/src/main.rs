@@ -56,6 +56,7 @@ struct ContractRef {
 struct TotalsView {
     owner: String,
     default_evaluator: String,
+    network_id: u64,
     mandate_count: u64,
     total_funded: String,
     total_settled: String,
@@ -159,8 +160,46 @@ async fn read_snapshot_at(
         .response;
     let (version, module, owner, balance) = detect_version(&info)?;
 
+    // On v2, read `getTotals` first so we know exact `mandate_count` (never truncating at 256).
+    let totals = if version == ProtocolVersion::V2 {
+        let ctx = ContractContext {
+            invoker: None,
+            contract,
+            amount: Amount::zero(),
+            method: OwnedReceiveName::new_unchecked("mandate.getTotals".into()),
+            parameter: OwnedParameter::empty(),
+            energy: Some(concordium_rust_sdk::types::Energy::from(10_000)),
+        };
+        match client.invoke_instance(block, &ctx).await?.response {
+            InvokeContractResult::Success {
+                return_value: Some(rv),
+                ..
+            } => {
+                let t: TotalsV2 = from_bytes(&rv.value)
+                    .map_err(|_| anyhow::anyhow!("decode TotalsV2 failed"))?;
+                Some(TotalsView {
+                    owner: t.owner.to_string(),
+                    default_evaluator: t.default_evaluator.to_string(),
+                    network_id: t.network_id,
+                    mandate_count: t.mandate_count,
+                    total_funded: t.total_funded.to_string(),
+                    total_settled: t.total_settled.to_string(),
+                    total_refunded: t.total_refunded.to_string(),
+                    balance: t.balance.to_string(),
+                })
+            }
+            _ => None,
+        }
+    } else {
+        None
+    };
+
+    let upper_id = totals
+        .as_ref()
+        .map(|t| t.mandate_count)
+        .unwrap_or(MAX_MANDATES);
     let mut mandates = Vec::new();
-    for id in 1..=MAX_MANDATES {
+    for id in 1..=upper_id {
         let param = OwnedParameter::try_from(to_bytes(&id))?;
         let ctx = ContractContext {
             invoker: None,
@@ -200,38 +239,6 @@ async fn read_snapshot_at(
             } => bail!("getMandate returned empty bytes"),
         }
     }
-
-    let totals = if version == ProtocolVersion::V2 {
-        let ctx = ContractContext {
-            invoker: None,
-            contract,
-            amount: Amount::zero(),
-            method: OwnedReceiveName::new_unchecked("mandate.getTotals".into()),
-            parameter: OwnedParameter::empty(),
-            energy: Some(concordium_rust_sdk::types::Energy::from(10_000)),
-        };
-        match client.invoke_instance(block, &ctx).await?.response {
-            InvokeContractResult::Success {
-                return_value: Some(rv),
-                ..
-            } => {
-                let t: TotalsV2 = from_bytes(&rv.value)
-                    .map_err(|_| anyhow::anyhow!("decode TotalsV2 failed"))?;
-                Some(TotalsView {
-                    owner: t.owner.to_string(),
-                    default_evaluator: t.default_evaluator.to_string(),
-                    mandate_count: t.mandate_count,
-                    total_funded: t.total_funded.to_string(),
-                    total_settled: t.total_settled.to_string(),
-                    total_refunded: t.total_refunded.to_string(),
-                    balance: t.balance.to_string(),
-                })
-            }
-            _ => None,
-        }
-    } else {
-        None
-    };
 
     Ok(SnapshotOutput {
         version,
@@ -426,6 +433,33 @@ async fn cmd_replay(
             "balance mismatch: replayed={derived_balance}, onchain={}",
             snapshot.balance
         ));
+    }
+    if let Some(totals) = &snapshot.totals {
+        if state.total_funded.to_string() != totals.total_funded {
+            mismatches.push(format!(
+                "total_funded mismatch: replayed={}, onchain={}",
+                state.total_funded, totals.total_funded
+            ));
+        }
+        if state.total_settled.to_string() != totals.total_settled {
+            mismatches.push(format!(
+                "total_settled mismatch: replayed={}, onchain={}",
+                state.total_settled, totals.total_settled
+            ));
+        }
+        if state.total_refunded.to_string() != totals.total_refunded {
+            mismatches.push(format!(
+                "total_refunded mismatch: replayed={}, onchain={}",
+                state.total_refunded, totals.total_refunded
+            ));
+        }
+        if state.mandates.len() as u64 != totals.mandate_count {
+            mismatches.push(format!(
+                "mandate_count mismatch: replayed={}, onchain={}",
+                state.mandates.len(),
+                totals.mandate_count
+            ));
+        }
     }
     let replayed_mandates: Vec<MandateView> = state.mandates.values().cloned().collect();
     if replayed_mandates != snapshot.mandates {

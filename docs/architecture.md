@@ -7,15 +7,18 @@ Formal Specification (docs/spec.md)
         │
         ▼
 Concordium Wasm Contract (contracts/mandate, v2)
-  - Separate settled / refunded / allocated + global Totals
-  - Bounded depth (8), fan-out (32), min budget (1,000 microCCD)
+  - Separate settled / refunded / allocated + global Totals (with network_id)
+  - Bounded depth (8), direct fan-out (32), subtree fan-out (128), min budget (1,000 microCCD)
+  - Concordium 29-byte account alias canonicalization (get_alias(0) / is_alias)
   - Two-phase revoke with bounded claim_grace_ms
-  - Direct settle + check_account_signature settleWithVoucher
+  - Direct settle + check_account_signature settleWithVoucher (132 B domain+network-bound payload)
   - Embedded event = "Event" schema + isAgent / isReceiptUsed / getTotals views
         │
         ├── Verified by:
-        │     - contracts/mandate/tests/invariants.rs (18 tests: evaluator inheritance, grace-window voucher, NRG bounds, golden voucher bytes, event replay)
+        │     - contracts/mandate/tests/invariants.rs (22 Wasm invariant/exploit/NRG/voucher tests)
         │     - contracts/mandate/tests/stateful_fuzz.rs (160-trace differential Wasm fuzzer)
+        │     - audit/model_check.py (448,401-state bounded exhaustive BFS + liveness proofs)
+        │     - audit/mutate_contract.py (8/8 Wasm security mutants killed)
         │     - .github/workflows/ci.yml
         │
         └── Deployed v1 Testnet Snapshot: contract 13175,0 (closed, 0 CCD)
@@ -44,7 +47,7 @@ Concordium Wasm Contract (contracts/mandate, v2)
 
 - **On-chain contract (`contracts/mandate`):** Sole financial authority. All tests in `contracts/mandate/tests/` execute directly against the compiled `mandate.wasm.v1` module in `concordium-smart-contract-testing`.
 - **gRPC v2 event indexer & verifier (`indexer/` + `backend/app/blockchain/indexer.py`):** Standalone Rust binary (`mandate-indexer`) using `concordium-rust-sdk` directly over TLS gRPC v2. Supports `snapshot` (pinned finalized state via `GetInstanceInfo` + `InvokeInstance`), `locate` (transaction block height and decoded binary events), and `replay` (dynamic block-range indexing with zero hardcoded hashes, discovering successful events and rejected receives alike, then folding and reconciling 100% against on-chain views). Auto-detects v1 vs v2 instances via `mandate.getTotals`. `backend/app/chain.py` reads through `mandate-indexer` automatically whenever the binary is built, falling back to `concordium-client` otherwise.
-- **v2 voucher encoder & finality executor (`backend/app/blockchain/{vouchers,transactions,executor,finality}.py`):** Canonical 124-byte `SettlementVoucher` serializer (`MANDATEGRAPH:V2\0 || serial(voucher)`) with exact millisecond-preserving RFC-3339 round-trip (`from_contract_json` / `to_contract_json`), cross-verified byte-for-byte against `contracts/mandate/src/settlement.rs`. Refuses to target v1 contracts; `vouchers_from_snapshot()` reads real finalized v2 mandate IDs, holders, evaluators, and available balances. `execute_call()` defaults to dry-run and, only when explicitly invoked with `execute=True`, delegates signing to the operator's external `concordium-client` keyring (never storing or reading private keys) and independently verifies finalized block height and decoded events via `verify_finality()` (`mandate-indexer locate`).
+- **v2 voucher encoder & finality executor (`backend/app/blockchain/{vouchers,transactions,executor,finality}.py`):** Canonical 132-byte `SettlementVoucher` serializer (`MANDATEGRAPH:V2\0 || network_id || serial(voucher)`) with exact millisecond-preserving RFC-3339 round-trip (`from_contract_json` / `to_contract_json`), cross-verified byte-for-byte against `contracts/mandate/src/settlement.rs`. Refuses to target v1 contracts; `vouchers_from_snapshot()` reads real finalized v2 mandate IDs, holders, evaluators, and available balances. `execute_call()` defaults to dry-run and, only when explicitly invoked with `execute=True`, delegates signing to the operator's external `concordium-client` keyring (never storing or reading private keys) and independently verifies finalized block height and decoded events via `verify_finality()` (`mandate-indexer locate`).
 - **Reference model (`mandategraph.py`):** In-memory Python v2 ledger mirroring the contract's accounting (`settled`, `refunded`, `allocated`, `totals()`), fan-out and depth bounds, per-mandate evaluators, and two-phase revocation grace window for local workflow execution and offline tests. Actors are role strings (`role:*`), not cryptographic keys.
 - **Dashboard simulations (`frontend/server/preview.mjs` -> `backend/app/blockchain/simulate.py`):** Calls `concordium-client contract invoke` pinned to the last finalized block. Nothing is submitted.
 - **Account bindings (`backend/app/blockchain/accounts.py`):** Maps workflow roles to real Concordium accounts via `backend/accounts.local.json` (gitignored) or `MANDATEGRAPH_ACCOUNT_*` environment variables. Prepared calls stop at `awaiting_signature` and never read private keys or submit transactions.

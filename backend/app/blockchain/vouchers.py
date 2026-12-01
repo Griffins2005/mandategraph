@@ -4,6 +4,7 @@ The on-chain `settleWithVoucher` entrypoint verifies evaluator signatures over:
     b"MANDATEGRAPH:V2\\0" || serial(SettlementVoucher)
 
 where `serial(SettlementVoucher)` uses Concordium little-endian serialization:
+    network_id        : u64 (LE, 8 bytes; 1 = mainnet, 2 = testnet, 0 = local)
     contract.index    : u64 (LE, 8 bytes)
     contract.subindex : u64 (LE, 8 bytes)
     mandate_id        : u64 (LE, 8 bytes)
@@ -12,7 +13,7 @@ where `serial(SettlementVoucher)` uses Concordium little-endian serialization:
     receipt           : [u8; 32] (32 bytes)
     evidence          : [u8; 32] (32 bytes)
     claim_deadline    : u64 timestamp millis (LE, 8 bytes)
-Total signing payload length: 16 + 108 = 124 bytes.
+Total signing payload length: 16 + 116 = 132 bytes.
 """
 
 from __future__ import annotations
@@ -24,7 +25,10 @@ import re
 import struct
 
 VOUCHER_DOMAIN = b"MANDATEGRAPH:V2\x00"
-VOUCHER_PAYLOAD_BYTES = 124
+VOUCHER_PAYLOAD_BYTES = 132
+NETWORK_LOCAL = 0
+NETWORK_MAINNET = 1
+NETWORK_TESTNET = 2
 
 _ISO_RE = re.compile(
     r"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})$"
@@ -94,8 +98,10 @@ class SettlementVoucher:
     receipt: bytes
     evidence: bytes
     claim_deadline_ms: int
+    network_id: int = NETWORK_TESTNET
 
     def __post_init__(self) -> None:
+        _check_u64(self.network_id, "network_id")
         _check_u64(self.contract_index, "contract_index")
         _check_u64(self.contract_subindex, "contract_subindex")
         _check_u64(self.mandate_id, "mandate_id")
@@ -108,10 +114,11 @@ class SettlementVoucher:
         _check_u64(self.claim_deadline_ms, "claim_deadline_ms")
 
     def serial_bytes(self) -> bytes:
-        """Exact Concordium `Serial` encoding of `SettlementVoucher` (108 bytes)."""
+        """Exact Concordium `Serial` encoding of `SettlementVoucher` (116 bytes)."""
         return (
             struct.pack(
-                "<QQQIQ",
+                "<QQQQIQ",
+                self.network_id,
                 self.contract_index,
                 self.contract_subindex,
                 self.mandate_id,
@@ -124,7 +131,7 @@ class SettlementVoucher:
         )
 
     def signing_bytes(self) -> bytes:
-        """Domain-separated 124-byte message signed by the mandate's evaluator account."""
+        """Domain-separated 132-byte message signed by the mandate's evaluator account."""
         payload = VOUCHER_DOMAIN + self.serial_bytes()
         assert len(payload) == VOUCHER_PAYLOAD_BYTES
         return payload
@@ -132,6 +139,7 @@ class SettlementVoucher:
     def to_contract_json(self) -> dict:
         """JSON parameter structure matching `SettlementVoucher` schema."""
         return {
+            "network_id": self.network_id,
             "contract": {
                 "index": self.contract_index,
                 "subindex": self.contract_subindex,
@@ -149,6 +157,7 @@ class SettlementVoucher:
         """Reconstruct a `SettlementVoucher` from its JSON contract representation."""
         contract = data["contract"]
         return cls(
+            network_id=int(data["network_id"]),
             contract_index=int(contract["index"]),
             contract_subindex=int(contract["subindex"]),
             mandate_id=int(data["mandate_id"]),

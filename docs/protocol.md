@@ -6,7 +6,7 @@ Amounts are integer microCCD. 1 CCD = 1,000,000 microCCD. See [docs/spec.md](spe
 
 ## Fields
 
-Each mandate in `contracts/mandate` (v2) stores `parent`, `issuer`, `holder`, `evaluator`, `scope`, `budget`, `settled`, `refunded`, `allocated`, `active_children`, `expires`, `claim_grace_ms`, `revoked_at`, `delegable`, and `closed`.
+Each mandate in `contracts/mandate` (v2) stores `parent`, `issuer`, `holder`, `evaluator`, `scope`, `budget`, `settled`, `refunded`, `allocated`, `active_children`, `open_descendants`, `expires`, `claim_grace_ms`, `revoked_at`, `delegable`, and `closed`.
 
 `available = budget - settled - refunded - allocated`. The invariant on every node is `settled + refunded + allocated <= budget`, and globally `contract_balance == total_funded - total_settled - total_refunded`.
 
@@ -16,6 +16,7 @@ Scope bits: `1` read, `2` analyze. A child scope must be a non-empty subset of i
 
 - `MAX_DEPTH = 8`: parent chains count the node and its ancestors.
 - `MAX_CHILDREN_PER_MANDATE = 32`: open direct children per node.
+- `MAX_OPEN_DESCENDANTS_PER_ROOT = 128`: total open descendants across an entire root tree (all depths).
 - `MIN_MANDATE_BUDGET = 1_000` (0.001 CCD): minimum root or child reservation.
 - `MAX_CLAIM_GRACE_MS = 86_400_000` (24 hours): maximum post-revocation settlement claim window.
 
@@ -29,7 +30,7 @@ Scope bits: `1` read, `2` analyze. A child scope must be a non-empty subset of i
 
 `settle` pays the holder from the mandate's available balance. The mandate's `evaluator` account must be the sender. The operation must fit the mandate scope, the 32-byte receipt must be non-zero and unused, and the 32-byte evidence must be non-zero. Settlement remains permitted while every ancestor is open, unexpired, and—if revoked—still inside its bounded `claim_grace_ms` window.
 
-`settleWithVoucher` lets the mandate `holder` (paying their own gas) or `evaluator` settle using an off-chain `SettlementVoucher` bound to `(VOUCHER_DOMAIN, ctx.self_address(), mandate_id, operation, cost, receipt, evidence, claim_deadline)` and verified natively via `host.check_account_signature` against `mandate.evaluator`. The canonical 124-byte signing payload is implemented identically in Rust (`contracts/mandate/src/settlement.rs`) and Python (`backend/app/blockchain/vouchers.py`) and verified by a shared golden-vector test in both suites.
+`settleWithVoucher` lets the mandate `holder` (paying their own gas) or `evaluator` settle using an off-chain `SettlementVoucher` bound to `(VOUCHER_DOMAIN, network_id, ctx.self_address(), mandate_id, operation, cost, receipt, evidence, claim_deadline)` and verified natively via `host.check_account_signature` against `mandate.evaluator`. The canonical 132-byte signing payload is implemented identically in Rust (`contracts/mandate/src/settlement.rs`) and Python (`backend/app/blockchain/vouchers.py`) and verified by a shared golden-vector test in both suites.
 
 `revoke` may be sent by the owner or the issuer. It records `revoked_at = Some(slot_time)` and halts new delegation on the mandate and its descendants immediately.
 

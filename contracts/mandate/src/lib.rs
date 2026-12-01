@@ -28,7 +28,7 @@ pub use delegation::{CreateRootParams, DelegateParams};
 pub use errors::ContractError;
 pub use mandate::{
     Event, InitParams, Mandate, Totals, MAX_CHILDREN_PER_MANDATE, MAX_CLAIM_GRACE_MS, MAX_DEPTH,
-    MIN_MANDATE_BUDGET, SCOPE_ANALYZE, SCOPE_READ,
+    MAX_OPEN_DESCENDANTS_PER_ROOT, MIN_MANDATE_BUDGET, SCOPE_ANALYZE, SCOPE_READ,
 };
 pub use settlement::{SettleParams, SettleWithVoucherParams, SettlementVoucher, VOUCHER_DOMAIN};
 
@@ -45,6 +45,7 @@ fn init(ctx: &InitContext, state_builder: &mut StateBuilder) -> Result<State, Co
     Ok(State {
         owner: ctx.init_origin(),
         default_evaluator: params.evaluator,
+        network_id: params.network_id,
         next_id: 1,
         total_funded: 0,
         total_settled: 0,
@@ -192,7 +193,8 @@ fn get_mandate(ctx: &ReceiveContext, host: &Host<State>) -> Result<Mandate, Cont
 )]
 fn is_agent(ctx: &ReceiveContext, host: &Host<State>) -> Result<bool, ContractError> {
     let agent: AccountAddress = ctx.parameter_cursor().get()?;
-    Ok(host.state().agents.contains(&agent))
+    let canonical = mandate::canonical_account(agent);
+    Ok(host.state().agents.contains(&canonical))
 }
 
 #[receive(
@@ -218,6 +220,7 @@ fn get_totals(_ctx: &ReceiveContext, host: &Host<State>) -> Result<Totals, Contr
     Ok(Totals {
         owner: state.owner,
         default_evaluator: state.default_evaluator,
+        network_id: state.network_id,
         mandate_count: state.next_id.saturating_sub(1),
         total_funded: state.total_funded,
         total_settled: state.total_settled,

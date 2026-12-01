@@ -9,23 +9,25 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.agents.orchestrator import run
 from app.agents.roles import ANALYST, DATA, EVALUATOR, OWNER, RESEARCH
-from app.blockchain.accounts import load_bindings
+from app.blockchain.accounts import alias_collisions, load_bindings
 from app.blockchain.executor import prepare
 from app.blockchain.finality import returned_id
 from app.blockchain.signer import signature_request
 from app.blockchain.transactions import signable_plan
+from app.parameters import account_address, encode_concordium_account, same_concordium_account
 
 
-def address(mark: str) -> str:
-    return ("3" * 49) + mark
+def address(mark: int, alias: int = 0) -> str:
+    raw = bytes([mark]) + (b"\x22" * 28) + alias.to_bytes(3, "big")
+    return encode_concordium_account(raw)
 
 
 BOUND = {
-    OWNER: address("3"),
-    RESEARCH: address("4"),
-    DATA: address("5"),
-    ANALYST: address("6"),
-    EVALUATOR: address("7"),
+    OWNER: address(1),
+    RESEARCH: address(2),
+    DATA: address(3),
+    ANALYST: address(4),
+    EVALUATOR: address(5),
 }
 
 
@@ -44,12 +46,28 @@ class AccountBindingTests(unittest.TestCase):
     def test_environment_overrides_the_local_file(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "accounts.local.json"
-            path.write_text(json.dumps({"owner": address("8"), "research": "not-an-account"}))
-            rows = load_bindings(path=path, env={"MANDATEGRAPH_ACCOUNT_OWNER": address("9")})
+            path.write_text(json.dumps({"owner": address(8), "research": "not-an-account"}))
+            rows = load_bindings(path=path, env={"MANDATEGRAPH_ACCOUNT_OWNER": address(9)})
         by_role = {row["role"]: row for row in rows}
-        self.assertEqual(by_role["owner"]["address"], address("9"))
+        self.assertEqual(by_role["owner"]["address"], address(9))
         self.assertFalse(by_role["research"]["bound"])
         self.assertFalse(by_role["data"]["bound"])
+
+    def test_base58check_rejects_bad_checksum_and_detects_concordium_alias_collisions(self):
+        # Bad checksum 50-char Base58 string must be rejected.
+        self.assertFalse(account_address("3" * 50))
+        # Real testnet account passes Base58Check.
+        self.assertTrue(account_address("3N1BvFQw3cHhVxxe3fgAbA3LZtTRMZhx4WhEJpwJjXyG837Gcg"))
+        # Two distinct valid Base58Check addresses differing only in bytes 29..32 are aliases!
+        a0 = address(10, alias=0)
+        a1 = address(10, alias=999)
+        self.assertNotEqual(a0, a1)
+        self.assertTrue(same_concordium_account(a0, a1))
+        rows = load_bindings(
+            path=Path("/tmp/nonexistent-accounts.json"),
+            env={"MANDATEGRAPH_ACCOUNT_OWNER": a0, "MANDATEGRAPH_ACCOUNT_EVALUATOR": a1},
+        )
+        self.assertEqual(alias_collisions(rows), [("owner", "evaluator")])
 
     def test_bound_accounts_are_ready_for_a_signature_and_are_not_submitted(self):
         report = run(clock=lambda: 1_700_000_000)

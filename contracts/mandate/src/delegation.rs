@@ -8,7 +8,7 @@ pub struct CreateRootParams {
     pub scope: u32,
     pub expires: Timestamp,
     pub delegable: bool,
-    /// Optional per-mandate evaluator. Defaults to the contract's `default_evaluator`.
+    /// Optional per-root evaluator. Defaults to the contract's `default_evaluator`.
     pub evaluator: Option<AccountAddress>,
     /// Post-revocation claim grace window in milliseconds (0..=MAX_CLAIM_GRACE_MS).
     pub claim_grace_ms: u64,
@@ -23,7 +23,7 @@ pub struct DelegateParams {
     pub expires: Timestamp,
     pub delegable: bool,
     /// Optional confirmation of the parent mandate's evaluator.
-    /// Mandatory inheritance: any `Some(ev)` must equal `parent.evaluator`.
+    /// Mandatory inheritance: any `Some(ev)` must alias `parent.evaluator`.
     pub evaluator: Option<AccountAddress>,
     /// Post-revocation claim grace window in milliseconds (<= parent.claim_grace_ms).
     pub claim_grace_ms: u64,
@@ -35,11 +35,12 @@ pub fn register_agent(
     logger: &mut Logger,
 ) -> Result<(), ContractError> {
     let sender = sender_account(ctx)?;
-    ensure!(sender == host.state().owner, ContractError::OwnerRequired);
+    ensure!(sender.is_alias(&host.state().owner), ContractError::OwnerRequired);
     let agent: AccountAddress = ctx.parameter_cursor().get()?;
-    let inserted = host.state_mut().agents.insert(agent);
+    let canonical = canonical_account(agent);
+    let inserted = host.state_mut().agents.insert(canonical);
     ensure!(inserted, ContractError::AlreadyRegistered);
-    log(logger, &Event::AgentRegistered { agent })
+    log(logger, &Event::AgentRegistered { agent: canonical })
 }
 
 pub fn create_root(
@@ -53,11 +54,11 @@ pub fn create_root(
     let now = ctx.metadata().slot_time();
     let budget = amount.micro_ccd();
 
-    ensure!(sender == host.state().owner, ContractError::OwnerRequired);
+    ensure!(sender.is_alias(&host.state().owner), ContractError::OwnerRequired);
     ensure!(budget > 0, ContractError::InvalidAmount);
     ensure!(budget >= MIN_MANDATE_BUDGET, ContractError::BelowMinimumBudget);
     ensure!(
-        host.state().agents.contains(&params.holder),
+        host.state().agents.contains(&canonical_account(params.holder)),
         ContractError::UnknownAgent
     );
     ensure!(params.scope != 0, ContractError::InvalidScope);
@@ -88,6 +89,7 @@ pub fn create_root(
             refunded: 0,
             allocated: 0,
             active_children: 0,
+            open_descendants: 0,
             expires: params.expires,
             claim_grace_ms: params.claim_grace_ms,
             revoked_at: None,
@@ -123,15 +125,20 @@ pub fn delegate(
     let now = ctx.metadata().slot_time();
     let parent = require_delegation_active(host.state(), params.parent, now)?;
 
-    ensure!(sender == parent.mandate.holder, ContractError::Unauthorized);
+    ensure!(sender.is_alias(&parent.mandate.holder), ContractError::Unauthorized);
     ensure!(parent.mandate.delegable, ContractError::DelegationDisabled);
     ensure!(parent.depth < MAX_DEPTH, ContractError::DepthExceeded);
     ensure!(
         parent.mandate.active_children < MAX_CHILDREN_PER_MANDATE,
         ContractError::ChildrenLimitExceeded
     );
+    let root = load(host.state(), parent.root_id)?;
     ensure!(
-        host.state().agents.contains(&params.holder),
+        root.open_descendants < MAX_OPEN_DESCENDANTS_PER_ROOT,
+        ContractError::ChildrenLimitExceeded
+    );
+    ensure!(
+        host.state().agents.contains(&canonical_account(params.holder)),
         ContractError::UnknownAgent
     );
     ensure!(
@@ -156,6 +163,16 @@ pub fn delegate(
         params.budget <= parent.mandate.available()?,
         ContractError::BudgetExceeded
     );
+    let evaluator = match params.evaluator {
+        Some(ev) => {
+            ensure!(
+                ev.is_alias(&parent.mandate.evaluator),
+                ContractError::Unauthorized
+            );
+            parent.mandate.evaluator
+        }
+        None => parent.mandate.evaluator,
+    };
 
     with_mandate(host.state_mut(), params.parent, |node| {
         node.active_children = node
@@ -178,14 +195,18 @@ pub fn delegate(
         ensure!(committed <= node.budget, ContractError::BudgetExceeded);
         Ok(())
     })?;
+    with_mandate(host.state_mut(), parent.root_id, |r| {
+        r.open_descendants = r
+            .open_descendants
+            .checked_add(1)
+            .ok_or(ContractError::Overflow)?;
+        ensure!(
+            r.open_descendants <= MAX_OPEN_DESCENDANTS_PER_ROOT,
+            ContractError::ChildrenLimitExceeded
+        );
+        Ok(())
+    })?;
 
-    let evaluator = match params.evaluator {
-        Some(ev) => {
-            ensure!(ev == parent.mandate.evaluator, ContractError::Unauthorized);
-            ev
-        }
-        None => parent.mandate.evaluator,
-    };
     let id = host.state().next_id;
     host.state_mut().next_id = id.checked_add(1).ok_or(ContractError::Overflow)?;
     let _ = host.state_mut().mandates.insert(
@@ -201,6 +222,7 @@ pub fn delegate(
             refunded: 0,
             allocated: 0,
             active_children: 0,
+            open_descendants: 0,
             expires: params.expires,
             claim_grace_ms: params.claim_grace_ms,
             revoked_at: None,
@@ -236,7 +258,7 @@ pub fn revoke(
     let now = ctx.metadata().slot_time();
     let node = load(host.state(), id)?;
     ensure!(
-        sender == host.state().owner || sender == node.issuer,
+        sender.is_alias(&host.state().owner) || sender.is_alias(&node.issuer),
         ContractError::Unauthorized
     );
     ensure!(
@@ -269,7 +291,7 @@ pub fn close(
     let owner = host.state().owner;
 
     ensure!(
-        sender == owner || sender == node.issuer,
+        sender.is_alias(&owner) || sender.is_alias(&node.issuer),
         ContractError::Unauthorized
     );
     ensure!(!node.closed, ContractError::AlreadyRevoked);
@@ -277,10 +299,8 @@ pub fn close(
         node.allocated == 0 && node.active_children == 0,
         ContractError::ChildrenOutstanding
     );
-    ensure!(
-        chain_allows_close(host.state(), id, now)?,
-        ContractError::NotClosable
-    );
+    let (closable, root_id) = chain_close_status(host.state(), id, now)?;
+    ensure!(closable, ContractError::NotClosable);
 
     let released = node.available()?;
     if let Some(parent_id) = node.parent {
@@ -309,6 +329,13 @@ pub fn close(
             ensure!(committed <= parent.budget, ContractError::BudgetExceeded);
             Ok(())
         })?;
+        with_mandate(host.state_mut(), root_id, |r| {
+            r.open_descendants = r
+                .open_descendants
+                .checked_sub(1)
+                .ok_or(ContractError::Overflow)?;
+            Ok(())
+        })?;
         with_mandate(host.state_mut(), id, |child| {
             child.closed = true;
             Ok(())
@@ -322,6 +349,7 @@ pub fn close(
             },
         )
     } else {
+        ensure!(node.open_descendants == 0, ContractError::ChildrenOutstanding);
         with_mandate(host.state_mut(), id, |root| {
             root.refunded = root
                 .refunded

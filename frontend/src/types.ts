@@ -112,6 +112,7 @@ export type VoucherRequest = {
   domain: string;
   signing_bytes_hex: string;
   voucher: {
+    network_id: number;
     contract: { index: number; subindex: number };
     mandate_id: number;
     operation: number;

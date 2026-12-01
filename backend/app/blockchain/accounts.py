@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 
 from app.agents.roles import ANALYST, DATA, EVALUATOR, OWNER, RESEARCH
-from app.parameters import account_address
+from app.parameters import account_address, canonical_account_id
 
 ROLE_KEYS = {
     "owner": OWNER,
@@ -47,3 +47,21 @@ def load_bindings(path: Path | None = None, env: dict | None = None) -> list[dic
 
 def address_map(rows: list[dict]) -> dict[str, str]:
     return {row["id"]: row["address"] for row in rows if row["address"]}
+
+
+def alias_collisions(rows: list[dict]) -> list[tuple[str, str]]:
+    """Return pairs of bound roles whose addresses alias the same 29-byte Concordium account."""
+    seen: dict[bytes, str] = {}
+    collisions: list[tuple[str, str]] = []
+    for row in rows:
+        addr = row.get("address")
+        if not addr:
+            continue
+        cid = canonical_account_id(addr)
+        if cid is None:
+            continue
+        if cid in seen:
+            collisions.append((seen[cid], row["role"]))
+        else:
+            seen[cid] = row["role"]
+    return collisions

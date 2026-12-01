@@ -7,14 +7,15 @@ This is the formal specification for `contracts/mandate`. Every implementation r
 The contract state is the tuple:
 
 \[
-S = (\text{owner}, \text{default\_evaluator}, \text{next\_id}, M, A, R, T, B)
+S = (\text{owner}, \text{default\_evaluator}, \text{network\_id}, \text{next\_id}, M, A, R, T, B)
 \]
 
-- \(\text{owner} \in \text{AccountAddress}\): instance creator (`ctx.init_origin()`).
+- \(\text{owner} \in \text{AccountAddress}\): instance creator (`ctx.init_origin()`). All actor comparisons use Concordium 29-byte alias equivalence (`AccountAddress::is_alias`).
 - \(\text{default\_evaluator} \in \text{AccountAddress}\): fallback evaluator configured at `init`.
+- \(\text{network\_id} \in \mathbb{N}_{64}\): immutable network discriminator (`1 = mainnet`, `2 = testnet`, `0 = local`) bound into every `SettlementVoucher` to prevent cross-network replay.
 - \(\text{next\_id} \in \mathbb{N}_{\ge 1}\): strictly monotonic mandate identifier counter.
 - \(M: \text{u64} \rightharpoonup \text{Mandate}\): map of all created mandates (open and closed).
-- \(A \subseteq \text{AccountAddress}\): registered agent accounts.
+- \(A \subseteq \text{CanonicalAccount}\): registered agent accounts stored in canonical 29-byte form (`addr.get_alias(0)`).
 - \(R \subseteq \{0,1\}^{256}\): used settlement receipts.
 - \(T = (\text{total\_funded}, \text{total\_settled}, \text{total\_refunded}) \in \mathbb{N}^3\): cumulative microCCD totals.
 - \(B \in \mathbb{N}\): actual CCD balance held by the contract instance (`host.self_balance().micro_ccd()`).
@@ -33,6 +34,7 @@ Each \(m \in M\) stores:
 | `refunded` | `u64` | MicroCCD returned to `owner` on root close (`0` for non-roots). |
 | `allocated` | `u64` | MicroCCD currently reserved by open direct children. |
 | `active_children` | `u16` | Count of unclosed direct children. |
+| `open_descendants` | `u32` | On root mandates (`parent == None`), total unclosed descendants across all depths (`<= MAX_OPEN_DESCENDANTS_PER_ROOT`). |
 | `expires` | `Timestamp` | Hard expiration timestamp. |
 | `claim_grace_ms` | `u64` | Bounded post-revocation claim window in milliseconds. |
 | `revoked_at` | `Option<Timestamp>` | Timestamp when `revoke` was called, if ever. |
@@ -44,7 +46,8 @@ Each \(m \in M\) stores:
 | Constant | Value | Purpose |
 | :--- | :--- | :--- |
 | `MAX_DEPTH` | `8` | Bounds ancestor traversal to O(1) worst-case NRG. |
-| `MAX_CHILDREN_PER_MANDATE` | `32` | Caps fan-out per node to prevent unbounded close-cost griefing. |
+| `MAX_CHILDREN_PER_MANDATE` | `32` | Caps direct fan-out per node. |
+| `MAX_OPEN_DESCENDANTS_PER_ROOT` | `128` | Caps total open descendants across an entire root tree (all depths $\le 8$) to defeat multi-level close-cost griefing. |
 | `MIN_MANDATE_BUDGET` | `1_000` (0.001 CCD) | Rejects 1-microCCD dust reservations. |
 | `MAX_CLAIM_GRACE_MS` | `86_400_000` (24h) | Bounds how long revocation can delay root refund. |
 
@@ -99,6 +102,7 @@ To avoid requiring the evaluator to stay online and pay gas for every payout, th
 
 ```text
 signing_bytes = "MANDATEGRAPH:V2\0" || serial(SettlementVoucher {
+    network_id: u64,
     contract: ContractAddress,
     mandate_id: u64,
     operation: u32,
@@ -110,8 +114,9 @@ signing_bytes = "MANDATEGRAPH:V2\0" || serial(SettlementVoucher {
 ```
 
 `settleWithVoucher` accepts `{ voucher, signatures: AccountSignatures }` from `mandate.holder` or `mandate.evaluator`, checks:
+- `voucher.network_id == host.state().network_id` (blocks cross-network testnet $\leftrightarrow$ mainnet replay),
 - `voucher.contract == ctx.self_address()` (blocks cross-contract replay),
-- `now <= voucher.claim_deadline` (bounds voucher lifetime; JSON RFC-3339 timestamps MUST preserve exact millisecond precision so JSON and 124-byte signing payloads match byte-for-byte),
+- `now <= voucher.claim_deadline` (bounds voucher lifetime; JSON RFC-3339 timestamps MUST preserve exact millisecond precision so JSON and 132-byte signing payloads match byte-for-byte),
 - `host.check_account_signature(mandate.evaluator, &signatures, &signing_bytes) == Ok(true)` (verifies against the evaluator’s full on-chain Concordium account access structure, including multi-key thresholds),
 and then applies the exact settlement rules and CCD transfer to `mandate.holder`.
 
@@ -127,7 +132,8 @@ The bounded `claim_grace_ms` window gives a revoked worker time to submit an alr
 
 | Adversary | Attack | Mitigation |
 | :--- | :--- | :--- |
-| Malicious delegator | Split 100 CCD into thousands of 1-microCCD children to make `close` cost more NRG than the refund. | `MIN_MANDATE_BUDGET` + `MAX_CHILDREN_PER_MANDATE` cap child count and guarantee bounded close cost. |
+| Malicious delegator | Split 100 CCD across multiple depths into up to 100,000 open descendants to make `close` cost more NRG than the refund. | `MIN_MANDATE_BUDGET`, `MAX_CHILDREN_PER_MANDATE` (32), and `MAX_OPEN_DESCENDANTS_PER_ROOT` (128) strictly bound full-tree close cost ($\le 129$ calls). |
+| Account alias spoofer | Use one of Concordium's $2^{24}$ account aliases (same bytes `0..29`) to duplicate allowlist entries or defeat role separation checks. | On-chain `canonical_account` (`get_alias(0)`) + `is_alias` comparisons; off-chain Base58Check checksum + 29-byte canonical collision checks. |
 | Colluding orchestrator | Appoint a colluding evaluator on a delegated child mandate to bypass the owner's evaluation policy. | Mandatory evaluator inheritance (`E_child == E_parent`): `delegate` rejects any `Some(ev)` with `ev != parent.evaluator` (`Unauthorized`). |
 | Front-running owner/issuer | Wait for work delivery, then front-run `revoke(root)` to deny payout while keeping the deliverable. | Two-phase revocation: `revoke` immediately blocks new `delegate`, while `settle` / `settleWithVoucher` remain valid for `claim_grace_ms` (subject to expiry and ancestor bounds). |
 | Replaying holder | Reuse a signed voucher on the same mandate or on another deployed MandateGraph instance. | `receipt` set blocks same-contract replay; `voucher.contract == ctx.self_address()` + domain prefix block cross-contract replay. |

@@ -13,6 +13,7 @@ class Rejected(ValueError):
 
 MAX_DEPTH = 8
 MAX_CHILDREN_PER_MANDATE = 32
+MAX_OPEN_DESCENDANTS_PER_ROOT = 128
 MIN_MANDATE_BUDGET = 1_000
 MAX_CLAIM_GRACE_SEC = 86_400
 
@@ -44,6 +45,7 @@ class Mandate:
     refunded: int = 0
     allocated: int = 0
     active_children: int = 0
+    open_descendants: int = 0
     claim_grace: int = 0
     revoked_at: int | None = None
     closed: bool = False
@@ -95,17 +97,25 @@ class Ledger:
             n = self._nodes[n.parent] if n.parent else None
         return self._nodes[key]
 
+    def _settlement_ended(self, node, now):
+        if node.closed or now >= node.expires:
+            return True
+        if node.revoked_at is not None and now >= node.revoked_at + node.claim_grace:
+            return True
+        return False
+
+    def _root_of(self, key):
+        current = key
+        while self._nodes[current].parent is not None:
+            current = self._nodes[current].parent
+        return current
+
     def _settlement_active(self, key):
         require(key in self._nodes, 'unknown mandate')
         now = self.clock()
         n = self._nodes[key]
         while n:
-            require(not n.closed and now < n.expires, 'mandate or ancestor inactive')
-            if n.revoked_at is not None:
-                require(
-                    now <= n.revoked_at + n.claim_grace,
-                    'mandate or ancestor inactive',
-                )
+            require(not self._settlement_ended(n, now), 'mandate or ancestor inactive')
             n = self._nodes[n.parent] if n.parent else None
         return self._nodes[key]
 
@@ -184,6 +194,11 @@ class Ledger:
             require(expires <= p.expires, 'expiration escalation')
             require(budget <= p.available, 'budget exceeded')
             require(p.active_children < MAX_CHILDREN_PER_MANDATE, 'too many children')
+            root_key = self._root_of(parent)
+            require(
+                self._nodes[root_key].open_descendants < MAX_OPEN_DESCENDANTS_PER_ROOT,
+                'too many children',
+            )
             require(self._depth(parent) < MAX_DEPTH, 'depth exceeded')
             require(
                 evaluator is None or evaluator == p.evaluator,
@@ -204,6 +219,7 @@ class Ledger:
             )
             p.allocated += budget
             p.active_children += 1
+            self._nodes[root_key].open_descendants += 1
             return key
 
     def settle(self, actor, key, operation, cost, receipt, evidence_hash, approved_by):
@@ -264,20 +280,15 @@ class Ledger:
         now = self.clock()
         current = key
         seen = set()
-        inactive = False
         while current is not None:
             if current in seen:
                 return True
             seen.add(current)
             node = self._nodes[current]
-            if node.closed or now >= node.expires:
+            if self._settlement_ended(node, now):
                 return True
-            if node.revoked_at is not None:
-                if now < node.revoked_at + node.claim_grace:
-                    return False
-                inactive = True
             current = node.parent
-        return inactive
+        return False
 
     def close(self, actor, key):
         """Release an inactive mandate once any revocation grace window has elapsed."""
@@ -290,12 +301,14 @@ class Ledger:
             require(self._closable(key), 'not closable')
             released = node.available
             if node.parent is not None:
+                root_key = self._root_of(key)
                 parent = self._nodes[node.parent]
                 require(not parent.closed, 'inactive')
                 require(parent.allocated >= node.budget, 'budget exceeded')
                 parent.allocated -= node.budget
                 parent.active_children -= 1
                 parent.settled += node.settled
+                self._nodes[root_key].open_descendants -= 1
                 require(
                     parent.settled + parent.refunded + parent.allocated <= parent.budget,
                     'budget exceeded',
@@ -303,6 +316,7 @@ class Ledger:
                 node.closed = True
                 self._event('closed', id=key, released=released, refunded_to_owner=False)
             else:
+                require(node.open_descendants == 0, 'children outstanding')
                 node.refunded += released
                 node.closed = True
                 self.total_refunded += released

@@ -93,6 +93,7 @@ fn world_at(millis: u64) -> World {
                 init_name: OwnedContractName::new_unchecked("init_mandate".into()),
                 param: OwnedParameter::from_serial(&InitParams {
                     evaluator: addr(EVALUATOR),
+                    network_id: 2,
                 })
                 .expect("init param"),
                 amount: Amount::zero(),
@@ -728,6 +729,7 @@ fn cryptographic_voucher_settlement_and_replay_defenses() {
     );
 
     let voucher = SettlementVoucher {
+        network_id: 2,
         contract: w.contract,
         mandate_id: child,
         operation: SCOPE_READ,
@@ -1131,6 +1133,7 @@ fn event_stream_alone_reconstructs_full_dag_and_reconciles_with_chain() {
 
     // Grandchild claims via voucher signed by inherited ALT_EVALUATOR.
     let voucher = SettlementVoucher {
+        network_id: 2,
         contract: w.contract,
         mandate_id: grandchild,
         operation: SCOPE_READ,
@@ -1188,6 +1191,11 @@ fn event_stream_alone_reconstructs_full_dag_and_reconciles_with_chain() {
                     let p = replayed.get_mut(&pid).unwrap();
                     p.allocated += budget;
                     p.active_children += 1;
+                    let mut cur = pid;
+                    while let Some(up) = replayed[&cur].parent {
+                        cur = up;
+                    }
+                    replayed.get_mut(&cur).unwrap().open_descendants += 1;
                 } else {
                     funded += budget;
                 }
@@ -1204,6 +1212,7 @@ fn event_stream_alone_reconstructs_full_dag_and_reconciles_with_chain() {
                         refunded: 0,
                         allocated: 0,
                         active_children: 0,
+                        open_descendants: 0,
                         expires,
                         claim_grace_ms,
                         revoked_at: None,
@@ -1231,6 +1240,11 @@ fn event_stream_alone_reconstructs_full_dag_and_reconciles_with_chain() {
                     p.allocated -= node.budget;
                     p.active_children -= 1;
                     p.settled += node.settled;
+                    let mut cur = pid;
+                    while let Some(up) = replayed[&cur].parent {
+                        cur = up;
+                    }
+                    replayed.get_mut(&cur).unwrap().open_descendants -= 1;
                 } else {
                     assert!(refunded_to_owner);
                     replayed.get_mut(&id).unwrap().refunded += released;
@@ -1256,6 +1270,7 @@ fn event_stream_alone_reconstructs_full_dag_and_reconciles_with_chain() {
 #[test]
 fn settlement_voucher_golden_wire_bytes_match_python_encoder() {
     let voucher = SettlementVoucher {
+        network_id: 2,
         contract: ContractAddress::new(13175, 0),
         mandate_id: 2,
         operation: 1,
@@ -1265,11 +1280,12 @@ fn settlement_voucher_golden_wire_bytes_match_python_encoder() {
         claim_deadline: Timestamp::from_timestamp_millis(1_800_000_000_000),
     };
     let bytes = voucher.signing_bytes();
-    assert_eq!(bytes.len(), 124);
+    assert_eq!(bytes.len(), 132);
     let actual_hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
     let expected_hex = format!(
-        "{}{}{}{}{}{}{}{}{}",
+        "{}{}{}{}{}{}{}{}{}{}",
         "4d414e4441544547524150483a563200",
+        "0200000000000000",
         "7733000000000000",
         "0000000000000000",
         "0200000000000000",
@@ -1370,6 +1386,7 @@ fn voucher_redemption_after_revocation_honors_grace_window_and_blocks_after() {
 
     // Worker redeems evaluator-signed voucher inside grace window.
     let v1 = SettlementVoucher {
+        network_id: 2,
         contract: w.contract,
         mandate_id: child,
         operation: SCOPE_READ,
@@ -1395,6 +1412,7 @@ fn voucher_redemption_after_revocation_honors_grace_window_and_blocks_after() {
         .tick_block_time(Duration::from_millis(5_001))
         .expect("past grace window");
     let v2 = SettlementVoucher {
+        network_id: 2,
         contract: w.contract,
         mandate_id: child,
         operation: SCOPE_READ,
@@ -1414,5 +1432,259 @@ fn voucher_redemption_after_revocation_honors_grace_window_and_blocks_after() {
             Amount::zero(),
         ),
         ContractError::Inactive
+    );
+}
+
+#[test]
+fn settlement_cannot_overspend_child_mandate_even_when_contract_holds_sibling_funds() {
+    let mut w = world();
+    let root = w.id_of(
+        OWNER,
+        "createRoot",
+        &root_params(SCOPE_READ, true),
+        Amount::from_ccd(100),
+    );
+    let child1 = w.id_of(
+        PRIMARY,
+        "delegate",
+        &DelegateParams {
+            parent: root,
+            holder: addr(DATA),
+            scope: SCOPE_READ,
+            budget: micro(30),
+            expires: Timestamp::from_timestamp_millis(EXPIRY),
+            delegable: false,
+            evaluator: None,
+            claim_grace_ms: 0,
+        },
+        Amount::zero(),
+    );
+    let _child2 = w.id_of(
+        PRIMARY,
+        "delegate",
+        &DelegateParams {
+            parent: root,
+            holder: addr(ANALYSIS),
+            scope: SCOPE_READ,
+            budget: micro(70),
+            expires: Timestamp::from_timestamp_millis(EXPIRY),
+            delegable: false,
+            evaluator: None,
+            claim_grace_ms: 0,
+        },
+        Amount::zero(),
+    );
+    // Contract holds 100 CCD total, so a transfer of 30.000001 CCD would succeed at
+    // the Concordium balance level if per-mandate settlement accounting were weakened!
+    assert_eq!(
+        w.reject(
+            EVALUATOR,
+            "settle",
+            &SettleParams {
+                id: child1,
+                operation: SCOPE_READ,
+                cost: micro(30) + 1,
+                receipt: [0x91; 32],
+                evidence: [0x92; 32],
+            },
+            Amount::zero(),
+        ),
+        ContractError::BudgetExceeded
+    );
+    assert_eq!(w.mandate(child1).settled, 0);
+    assert_eq!(w.balance().micro_ccd(), micro(100));
+}
+
+#[test]
+fn multi_level_fanout_griefing_capped_at_max_open_descendants_per_root() {
+    let mut w = world();
+    let root = w.id_of(
+        OWNER,
+        "createRoot",
+        &root_params(SCOPE_READ, true),
+        Amount::from_ccd(10),
+    );
+    // Create 5 intermediate children (5 open descendants), then fan out beneath them.
+    let mut mids = Vec::new();
+    for _ in 0..5 {
+        let mid = w.id_of(
+            PRIMARY,
+            "delegate",
+            &DelegateParams {
+                parent: root,
+                holder: addr(DATA),
+                scope: SCOPE_READ,
+                budget: micro(1),
+                expires: Timestamp::from_timestamp_millis(EXPIRY),
+                delegable: true,
+                evaluator: None,
+                claim_grace_ms: 0,
+            },
+            Amount::zero(),
+        );
+        mids.push(mid);
+    }
+    // Fill remaining 123 open descendants across the 5 intermediate nodes (total = 128).
+    let mut created = 5u32;
+    let mut last_leaf = 0u64;
+    'fill: for &mid in &mids {
+        for _ in 0..MAX_CHILDREN_PER_MANDATE {
+            if created == MAX_OPEN_DESCENDANTS_PER_ROOT {
+                break 'fill;
+            }
+            last_leaf = w.id_of(
+                DATA,
+                "delegate",
+                &DelegateParams {
+                    parent: mid,
+                    holder: addr(ANALYSIS),
+                    scope: SCOPE_READ,
+                    budget: MIN_MANDATE_BUDGET,
+                    expires: Timestamp::from_timestamp_millis(EXPIRY),
+                    delegable: false,
+                    evaluator: None,
+                    claim_grace_ms: 0,
+                },
+                Amount::zero(),
+            );
+            created += 1;
+        }
+    }
+    assert_eq!(w.mandate(root).open_descendants, MAX_OPEN_DESCENDANTS_PER_ROOT);
+
+    // The 129th open descendant is rejected even though `mids[4]` has < 32 direct children!
+    assert_eq!(
+        w.reject(
+            DATA,
+            "delegate",
+            &DelegateParams {
+                parent: mids[4],
+                holder: addr(ANALYSIS),
+                scope: SCOPE_READ,
+                budget: MIN_MANDATE_BUDGET,
+                expires: Timestamp::from_timestamp_millis(EXPIRY),
+                delegable: false,
+                evaluator: None,
+                claim_grace_ms: 0,
+            },
+            Amount::zero(),
+        ),
+        ContractError::ChildrenLimitExceeded
+    );
+
+    // Revoking and closing one leaf frees a slot on `root.open_descendants`.
+    w.update(OWNER, "revoke", &last_leaf, Amount::zero())
+        .expect("revoke leaf");
+    w.update(OWNER, "close", &last_leaf, Amount::zero())
+        .expect("close leaf");
+    assert_eq!(
+        w.mandate(root).open_descendants,
+        MAX_OPEN_DESCENDANTS_PER_ROOT - 1
+    );
+}
+
+#[test]
+fn concordium_account_alias_canonicalization_blocks_duplicate_registration() {
+    let mut w = world();
+    let data_alias = addr(DATA).get_alias(7).expect("alias 7");
+    assert_ne!(data_alias, addr(DATA));
+    assert!(data_alias.is_alias(&addr(DATA)));
+
+    // Registering a distinct alias of already-registered DATA is rejected as AlreadyRegistered.
+    assert_eq!(
+        w.reject(OWNER, "registerAgent", &data_alias, Amount::zero()),
+        ContractError::AlreadyRegistered
+    );
+
+    // `isAgent` recognizes any alias of a registered account.
+    let res = w
+        .chain
+        .contract_invoke(
+            addr(OWNER),
+            Address::Account(addr(OWNER)),
+            Energy::from(10_000),
+            UpdateContractPayload {
+                amount: Amount::zero(),
+                address: w.contract,
+                receive_name: OwnedReceiveName::new_unchecked("mandate.isAgent".into()),
+                message: OwnedParameter::from_serial(&data_alias).expect("param"),
+            },
+        )
+        .expect("isAgent invoke");
+    let ok: bool = res.parse_return_value().expect("bool");
+    assert!(ok);
+
+    // Delegating to an alias of registered DATA succeeds (canonical check).
+    let root = w.id_of(
+        OWNER,
+        "createRoot",
+        &root_params(SCOPE_READ, true),
+        Amount::from_ccd(10),
+    );
+    let eval_alias = addr(EVALUATOR).get_alias(42).expect("eval alias");
+    let child = w.id_of(
+        PRIMARY,
+        "delegate",
+        &DelegateParams {
+            parent: root,
+            holder: data_alias,
+            scope: SCOPE_READ,
+            budget: micro(5),
+            expires: Timestamp::from_timestamp_millis(EXPIRY),
+            delegable: false,
+            evaluator: Some(eval_alias),
+            claim_grace_ms: 0,
+        },
+        Amount::zero(),
+    );
+    assert_eq!(w.mandate(child).evaluator, addr(EVALUATOR));
+}
+
+#[test]
+fn cross_network_voucher_replay_is_rejected() {
+    let mut w = world();
+    let root = w.id_of(
+        OWNER,
+        "createRoot",
+        &root_params(SCOPE_READ, true),
+        Amount::from_ccd(10),
+    );
+    let child = w.id_of(
+        PRIMARY,
+        "delegate",
+        &DelegateParams {
+            parent: root,
+            holder: addr(DATA),
+            scope: SCOPE_READ,
+            budget: micro(5),
+            expires: Timestamp::from_timestamp_millis(EXPIRY),
+            delegable: false,
+            evaluator: None,
+            claim_grace_ms: 0,
+        },
+        Amount::zero(),
+    );
+    // Voucher validly signed for mainnet (network_id = 1) at the EXACT same ContractAddress.
+    let mainnet_voucher = SettlementVoucher {
+        network_id: 1,
+        contract: w.contract,
+        mandate_id: child,
+        operation: SCOPE_READ,
+        cost: micro(2),
+        receipt: [61u8; 32],
+        evidence: [62u8; 32],
+        claim_deadline: Timestamp::from_timestamp_millis(EXPIRY),
+    };
+    assert_eq!(
+        w.reject(
+            DATA,
+            "settleWithVoucher",
+            &SettleWithVoucherParams {
+                voucher: mainnet_voucher,
+                signatures: sign_voucher(&mainnet_voucher, 44),
+            },
+            Amount::zero(),
+        ),
+        ContractError::InvalidVoucher
     );
 }

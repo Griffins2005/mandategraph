@@ -15,10 +15,11 @@ pub struct SettleParams {
     pub evidence: [u8; 32],
 }
 
-/// Off-chain evaluator attestation bound to a specific contract instance,
-/// mandate, operation, cost, unique receipt, evidence hash, and claim deadline.
+/// Off-chain evaluator attestation bound to a specific network, contract
+/// instance, mandate, operation, cost, unique receipt, evidence hash, and claim deadline.
 #[derive(Debug, Serial, Deserial, Clone, Copy, SchemaType, PartialEq, Eq)]
 pub struct SettlementVoucher {
+    pub network_id: u64,
     pub contract: ContractAddress,
     pub mandate_id: u64,
     pub operation: u32,
@@ -29,9 +30,9 @@ pub struct SettlementVoucher {
 }
 
 impl SettlementVoucher {
-    /// Canonical domain-separated bytes signed by the mandate's evaluator account.
+    /// Canonical domain-separated bytes signed by the mandate's evaluator account (132 bytes).
     pub fn signing_bytes(&self) -> Vec<u8> {
-        let mut bytes = Vec::with_capacity(16 + 16 + 8 + 4 + 8 + 32 + 32 + 8);
+        let mut bytes = Vec::with_capacity(16 + 8 + 16 + 8 + 4 + 8 + 32 + 32 + 8);
         bytes.extend_from_slice(VOUCHER_DOMAIN);
         self.serial(&mut bytes).expect("serializing voucher into Vec");
         bytes
@@ -127,7 +128,10 @@ pub fn settle(
     let now = ctx.metadata().slot_time();
 
     let mandate = require_settlement_active(host.state(), params.id, now)?.mandate;
-    ensure!(sender == mandate.evaluator, ContractError::EvaluatorRequired);
+    ensure!(
+        sender.is_alias(&mandate.evaluator),
+        ContractError::EvaluatorRequired
+    );
 
     apply_settlement(
         host,
@@ -161,6 +165,10 @@ pub fn settle_with_voucher(
     let voucher = params.voucher;
 
     ensure!(
+        voucher.network_id == host.state().network_id,
+        ContractError::InvalidVoucher
+    );
+    ensure!(
         voucher.contract == ctx.self_address(),
         ContractError::InvalidVoucher
     );
@@ -168,7 +176,7 @@ pub fn settle_with_voucher(
 
     let mandate = require_settlement_active(host.state(), voucher.mandate_id, now)?.mandate;
     ensure!(
-        sender == mandate.holder || sender == mandate.evaluator,
+        sender.is_alias(&mandate.holder) || sender.is_alias(&mandate.evaluator),
         ContractError::Unauthorized
     );
 

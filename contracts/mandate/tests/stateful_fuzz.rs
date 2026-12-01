@@ -150,7 +150,7 @@ impl Oracle {
         false
     }
 
-    fn delegation_active(&self, id: u64) -> Result<(Mandate, u8), ContractError> {
+    fn delegation_active(&self, id: u64) -> Result<(Mandate, u8, u64), ContractError> {
         let mut cur = id;
         let mut d = 0u8;
         loop {
@@ -164,9 +164,17 @@ impl Oracle {
             }
             match m.parent {
                 Some(p) => cur = p,
-                None => return Ok((*self.mandates.get(&id).unwrap(), d)),
+                None => return Ok((*self.mandates.get(&id).unwrap(), d, cur)),
             }
         }
+    }
+
+    fn root_of(&self, id: u64) -> u64 {
+        let mut cur = id;
+        while let Some(p) = self.mandates.get(&cur).and_then(|m| m.parent) {
+            cur = p;
+        }
+        cur
     }
 
     fn settlement_active(&self, id: u64) -> Result<Mandate, ContractError> {
@@ -241,6 +249,7 @@ impl Oracle {
                 refunded: 0,
                 allocated: 0,
                 active_children: 0,
+                open_descendants: 0,
                 expires: params.expires,
                 claim_grace_ms: params.claim_grace_ms,
                 revoked_at: None,
@@ -256,7 +265,7 @@ impl Oracle {
         sender: AccountAddress,
         params: &DelegateParams,
     ) -> Result<u64, ContractError> {
-        let (parent, depth) = self.delegation_active(params.parent)?;
+        let (parent, depth, root_id) = self.delegation_active(params.parent)?;
         if sender != parent.holder {
             return Err(ContractError::Unauthorized);
         }
@@ -267,6 +276,9 @@ impl Oracle {
             return Err(ContractError::DepthExceeded);
         }
         if parent.active_children >= MAX_CHILDREN_PER_MANDATE {
+            return Err(ContractError::ChildrenLimitExceeded);
+        }
+        if self.mandates[&root_id].open_descendants >= MAX_OPEN_DESCENDANTS_PER_ROOT {
             return Err(ContractError::ChildrenLimitExceeded);
         }
         if !self.agents.contains(&params.holder) {
@@ -301,6 +313,7 @@ impl Oracle {
     let p = self.mandates.get_mut(&params.parent).unwrap();
         p.active_children += 1;
         p.allocated += params.budget;
+        self.mandates.get_mut(&root_id).unwrap().open_descendants += 1;
         let id = self.next_id;
         self.next_id += 1;
         self.mandates.insert(
@@ -316,6 +329,7 @@ impl Oracle {
                 refunded: 0,
                 allocated: 0,
                 active_children: 0,
+                open_descendants: 0,
                 expires: params.expires,
                 claim_grace_ms: params.claim_grace_ms,
                 revoked_at: None,
@@ -370,7 +384,7 @@ impl Oracle {
         voucher: &SettlementVoucher,
         signer: AccountAddress,
     ) -> Result<(), ContractError> {
-        if voucher.contract != self.contract {
+        if voucher.network_id != 2 || voucher.contract != self.contract {
             return Err(ContractError::InvalidVoucher);
         }
         if self.now_ms > voucher.claim_deadline.millis {
@@ -421,10 +435,12 @@ impl Oracle {
         }
         let released = m.available()?;
         if let Some(pid) = m.parent {
+            let root_id = self.root_of(id);
             let p = self.mandates.get_mut(&pid).unwrap();
             p.active_children -= 1;
             p.allocated -= m.budget;
             p.settled += m.settled;
+            self.mandates.get_mut(&root_id).unwrap().open_descendants -= 1;
             self.mandates.get_mut(&id).unwrap().closed = true;
         } else {
             let r = self.mandates.get_mut(&id).unwrap();
@@ -511,9 +527,17 @@ fn check_invariants(chain: &Chain, contract: ContractAddress, oracle: &Oracle, s
             assert!(oracle.depth(id).unwrap() <= MAX_DEPTH);
         } else {
             root_net_sum += actual.budget - actual.refunded;
+            let open_desc = oracle
+                .mandates
+                .iter()
+                .filter(|(&other_id, c)| c.parent.is_some() && !c.closed && oracle.root_of(other_id) == id)
+                .count() as u32;
+            assert_eq!(actual.open_descendants, open_desc, "open_descendants mismatch on root {id}");
+            assert!(actual.open_descendants <= MAX_OPEN_DESCENDANTS_PER_ROOT);
             if actual.closed {
                 assert_eq!(actual.allocated, 0);
                 assert_eq!(actual.active_children, 0);
+                assert_eq!(actual.open_descendants, 0);
                 assert_eq!(actual.settled + actual.refunded, actual.budget);
                 closed_root_settled_sum += actual.settled;
             }
@@ -560,6 +584,7 @@ fn stateful_differential_wasm_fuzz() {
                     init_name: OwnedContractName::new_unchecked("init_mandate".into()),
                     param: OwnedParameter::from_serial(&InitParams {
                         evaluator: addr(EVALUATOR_A),
+                        network_id: 2,
                     })
                     .unwrap(),
                     amount: Amount::zero(),
@@ -815,7 +840,9 @@ fn stateful_differential_wasm_fuzz() {
                     } else {
                         contract
                     };
+                    let target_network = if rng.range(11) == 0 { 1 } else { 2 };
                     let voucher = SettlementVoucher {
+                        network_id: target_network,
                         contract: target_contract,
                         mandate_id: id,
                         operation: if rng.bool() { SCOPE_READ } else { SCOPE_ANALYZE },

@@ -312,7 +312,7 @@ function WorkflowRun() {
                 {ccd(item.voucher.cost)}
               </strong>
               <span>
-                Evaluator {item.evaluator} signs 124 B payload ({item.signing_bytes_hex.slice(0, 20)}…) for submitter{" "}
+                Evaluator {item.evaluator} signs 132 B payload ({item.signing_bytes_hex.slice(0, 20)}…) for submitter{" "}
                 {item.submitter}. Status: {item.status}
                 {item.preview_only ? " (target v2 contract not yet deployed)." : "."}
               </span>

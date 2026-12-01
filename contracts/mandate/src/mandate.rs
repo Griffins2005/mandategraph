@@ -4,9 +4,13 @@ use concordium_std::*;
 /// Longest parent chain, counting the node itself. Root depth is 1.
 pub const MAX_DEPTH: u8 = 8;
 
-/// Maximum open direct children per mandate. Caps worst-case close work to
-/// defeat 1-microCCD fan-out refund griefing.
+/// Maximum open direct children per mandate.
 pub const MAX_CHILDREN_PER_MANDATE: u16 = 32;
+
+/// Maximum total open descendants across an entire root mandate tree.
+/// Bounds worst-case full-tree reclamation by the owner across all depths (<= 8)
+/// to defeat multi-level fan-out refund griefing.
+pub const MAX_OPEN_DESCENDANTS_PER_ROOT: u32 = 128;
 
 /// Minimum budget for any root or child mandate (0.001 CCD).
 pub const MIN_MANDATE_BUDGET: u64 = 1_000;
@@ -17,6 +21,13 @@ pub const MAX_CLAIM_GRACE_MS: u64 = 86_400_000;
 pub const SCOPE_READ: u32 = 1 << 0;
 pub const SCOPE_ANALYZE: u32 = 1 << 1;
 
+/// Canonicalize any Concordium account alias (bytes 29..32) to its base 29-byte
+/// identity so the 2^24 aliases of one account cannot bypass allowlist uniqueness
+/// or role authorization checks.
+pub(crate) fn canonical_account(addr: AccountAddress) -> AccountAddress {
+    addr.get_alias(0).unwrap_or(addr)
+}
+
 /// One funded authority node.
 ///
 /// `budget`, `settled`, `refunded`, and `allocated` are integer microCCD.
@@ -24,6 +35,8 @@ pub const SCOPE_ANALYZE: u32 = 1 << 1;
 /// `allocated` at creation. `settled` tracks actual payouts to workers;
 /// `refunded` tracks CCD returned to the owner when a root closes.
 /// `settled + refunded + allocated <= budget` holds on every mutation.
+/// On root mandates (`parent == None`), `open_descendants` tracks all open
+/// descendants at every depth beneath the root (`<= MAX_OPEN_DESCENDANTS_PER_ROOT`).
 #[derive(Debug, Serial, Deserial, Clone, Copy, SchemaType, PartialEq, Eq)]
 pub struct Mandate {
     pub parent: Option<u64>,
@@ -36,6 +49,7 @@ pub struct Mandate {
     pub refunded: u64,
     pub allocated: u64,
     pub active_children: u16,
+    pub open_descendants: u32,
     pub expires: Timestamp,
     pub claim_grace_ms: u64,
     pub revoked_at: Option<Timestamp>,
@@ -59,6 +73,9 @@ impl Mandate {
 pub struct State {
     pub owner: AccountAddress,
     pub default_evaluator: AccountAddress,
+    /// Immutable network discriminator bound into every `SettlementVoucher`
+    /// (e.g. 1 = mainnet, 2 = testnet, 0 = local) to prevent cross-network replay.
+    pub network_id: u64,
     /// Next id to assign. Starts at 1. Ids are never reused.
     pub next_id: u64,
     pub total_funded: u64,
@@ -72,6 +89,8 @@ pub struct State {
 #[derive(Debug, Serial, Deserial, Clone, SchemaType)]
 pub struct InitParams {
     pub evaluator: AccountAddress,
+    /// Network discriminator (1 = mainnet, 2 = testnet, 0 = local).
+    pub network_id: u64,
 }
 
 /// Global conservation summary returned by `getTotals`.
@@ -79,6 +98,7 @@ pub struct InitParams {
 pub struct Totals {
     pub owner: AccountAddress,
     pub default_evaluator: AccountAddress,
+    pub network_id: u64,
     pub mandate_count: u64,
     pub total_funded: u64,
     pub total_settled: u64,
@@ -128,6 +148,7 @@ pub enum Event {
 pub(crate) struct Active {
     pub mandate: Mandate,
     pub depth: u8,
+    pub root_id: u64,
 }
 
 pub(crate) fn sender_account(ctx: &ReceiveContext) -> Result<AccountAddress, ContractError> {
@@ -196,6 +217,7 @@ pub(crate) fn require_delegation_active(
                 return Ok(Active {
                     mandate: load(state, id)?,
                     depth,
+                    root_id: current,
                 });
             }
         }
@@ -226,19 +248,20 @@ pub(crate) fn require_settlement_active(
                 return Ok(Active {
                     mandate: load(state, id)?,
                     depth,
+                    root_id: current,
                 });
             }
         }
     }
 }
 
-/// True when the settlement window has closed on this mandate or any ancestor.
-/// Exact negation of `require_settlement_active` for valid chains.
-pub(crate) fn chain_allows_close(
+/// Returns `(ended, root_id)` where `ended` is true iff the settlement window has
+/// closed on this mandate or any ancestor. Exact negation of `require_settlement_active`.
+pub(crate) fn chain_close_status(
     state: &State,
     id: u64,
     now: Timestamp,
-) -> Result<bool, ContractError> {
+) -> Result<(bool, u64), ContractError> {
     let mut current = id;
     let mut depth = 0u8;
     let mut ended = false;
@@ -253,7 +276,7 @@ pub(crate) fn chain_allows_close(
         }
         match node.parent {
             Some(parent) => current = parent,
-            None => return Ok(ended),
+            None => return Ok((ended, current)),
         }
     }
 }

@@ -44,6 +44,7 @@ pub struct MandateV2 {
     pub refunded: u64,
     pub allocated: u64,
     pub active_children: u16,
+    pub open_descendants: u32,
     pub expires: Timestamp,
     pub claim_grace_ms: u64,
     pub revoked_at: Option<Timestamp>,
@@ -56,6 +57,7 @@ pub struct MandateV2 {
 pub struct TotalsV2 {
     pub owner: AccountAddress,
     pub default_evaluator: AccountAddress,
+    pub network_id: u64,
     pub mandate_count: u64,
     pub total_funded: u64,
     pub total_settled: u64,
@@ -197,6 +199,8 @@ pub struct MandateView {
     pub available: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub active_children: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub open_descendants: Option<u32>,
     pub expires: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub claim_grace_ms: Option<u64>,
@@ -241,6 +245,7 @@ impl MandateV1 {
             allocated: self.allocated.to_string(),
             available: available.to_string(),
             active_children: None,
+            open_descendants: None,
             expires: format_timestamp(self.expires),
             claim_grace_ms: None,
             delegable: self.delegable,
@@ -271,6 +276,7 @@ impl MandateV2 {
             allocated: self.allocated.to_string(),
             available: available.to_string(),
             active_children: Some(self.active_children),
+            open_descendants: Some(self.open_descendants),
             expires: format_timestamp(self.expires),
             claim_grace_ms: Some(self.claim_grace_ms),
             delegable: self.delegable,
@@ -464,6 +470,17 @@ impl ReplayedState {
                         *cnt += 1;
                     }
                     recompute_available(p)?;
+                    if !is_v1 {
+                        let mut cur = *pid;
+                        while let Some(up) = self.mandates.get(&cur).and_then(|m| m.parent) {
+                            cur = up;
+                        }
+                        if let Some(root) = self.mandates.get_mut(&cur) {
+                            if let Some(desc) = root.open_descendants.as_mut() {
+                                *desc += 1;
+                            }
+                        }
+                    }
                 } else {
                     self.total_funded += budget_u64;
                 }
@@ -482,6 +499,7 @@ impl ReplayedState {
                         allocated: "0".to_string(),
                         available: budget.clone(),
                         active_children: if is_v1 { None } else { Some(0) },
+                        open_descendants: if is_v1 { None } else { Some(0) },
                         expires: expires.clone(),
                         claim_grace_ms: *claim_grace_ms,
                         delegable: *delegable,
@@ -537,6 +555,17 @@ impl ReplayedState {
                         *cnt -= 1;
                     }
                     recompute_available(p)?;
+                    if !is_v1 {
+                        let mut cur = pid;
+                        while let Some(up) = self.mandates.get(&cur).and_then(|m| m.parent) {
+                            cur = up;
+                        }
+                        if let Some(root) = self.mandates.get_mut(&cur) {
+                            if let Some(desc) = root.open_descendants.as_mut() {
+                                *desc -= 1;
+                            }
+                        }
+                    }
                     let c = self.mandates.get_mut(id).unwrap();
                     if is_v1 {
                         c.revoked = true;

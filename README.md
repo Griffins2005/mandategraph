@@ -5,6 +5,7 @@ Verifiable authority, budget conservation, and execution provenance for recursiv
 ## Documentation
 
 - [Formal specification (v2)](docs/spec.md)
+- [Independent Security Audit & Formal Verification Report](docs/audit.md)
 - [Protocol](docs/protocol.md)
 - [Architecture](docs/architecture.md)
 - [Threat model](docs/threat-model.md)
@@ -15,17 +16,21 @@ Verifiable authority, budget conservation, and execution provenance for recursiv
 
 The v2 Rust contract enforces:
 - **Exact accounting:** separate `settled`, `refunded`, and `allocated` fields plus global `getTotals()` so `contract_balance == total_funded - total_settled - total_refunded` holds after every mutation.
-- **Anti-griefing bounds:** `MAX_DEPTH = 8`, `MAX_CHILDREN_PER_MANDATE = 32`, `MIN_MANDATE_BUDGET = 1_000` microCCD, and `MAX_CLAIM_GRACE_MS = 86_400_000` (24h).
+- **Anti-griefing bounds:** `MAX_DEPTH = 8`, `MAX_CHILDREN_PER_MANDATE = 32`, `MAX_OPEN_DESCENDANTS_PER_ROOT = 128`, `MIN_MANDATE_BUDGET = 1_000` microCCD, and `MAX_CLAIM_GRACE_MS = 86_400_000` (24h).
+- **Concordium account alias canonicalization:** allowlist entries and actor/evaluator checks canonicalize Concordium's $2^{24}$ account aliases (`get_alias(0)` / `is_alias`), paired with full Base58Check validation off-chain.
 - **Two-phase revocation:** `revoke` halts new delegation immediately while honoring a bounded `claim_grace_ms` settlement window so issuers cannot front-run revocation against earned work.
-- **Cryptographic settlement vouchers:** per-mandate evaluators can sign domain-separated `SettlementVoucher` payloads off-chain; mandate holders submit `settleWithVoucher` and pay their own gas, verified natively on-chain via `host.check_account_signature`.
+- **Cryptographic settlement vouchers:** per-mandate evaluators can sign domain- and network-separated 132-byte `SettlementVoucher` payloads off-chain (`network_id` + `contract` + `mandate_id` + ...); mandate holders submit `settleWithVoucher` and pay their own gas, verified natively on-chain via `host.check_account_signature`.
 - **Self-describing events & views:** embedded `event = "Event"` schema plus `getMandate`, `isAgent`, `isReceiptUsed`, and `getTotals`.
 
-- **18 Wasm invariant/exploit/NRG/golden-voucher/event-replay tests** plus the 160-trace stateful differential Wasm fuzzer:
+- **22 Wasm invariant/exploit/NRG/golden-voucher/event-replay tests**, the **160-trace stateful differential Wasm fuzzer**, the **448,401-state bounded exhaustive BFS model checker** (`audit/model_check.py`), and **8/8 security mutation testing** (`audit/mutate_contract.py`):
 
 ```sh
 cd contracts/mandate
 cargo clippy --all-targets -- -D warnings
 cargo concordium test --out mandate.wasm.v1
+cd ../..
+python3 audit/model_check.py
+python3 audit/mutate_contract.py
 ```
 
 ## Raw gRPC v2 event indexer & verifier (`indexer/`)
@@ -49,7 +54,7 @@ python3 -m unittest discover -s tests -v
 python3 demo.py
 ```
 
-The FastAPI backend (`backend/`) reads the deployed testnet contract pinned to a finalized block through `mandate-indexer` over gRPC v2 (with automatic fallback to `concordium-client`), simulates entrypoints via `concordium-client contract invoke`, verifies off-chain deliverable hashes, constructs canonical 124-byte v2 `SettlementVoucher` signing payloads (`backend/app/blockchain/vouchers.py`), and binds workflow roles to real accounts via `backend/accounts.local.json` (copy from `backend/accounts.example.json`):
+The FastAPI backend (`backend/`) reads the deployed testnet contract pinned to a finalized block through `mandate-indexer` over gRPC v2 (with automatic fallback to `concordium-client`), simulates entrypoints via `concordium-client contract invoke`, verifies off-chain deliverable hashes, constructs canonical 132-byte v2 `SettlementVoucher` signing payloads (`backend/app/blockchain/vouchers.py`), and binds workflow roles to real accounts via `backend/accounts.local.json` (copy from `backend/accounts.example.json`):
 
 ```sh
 cd backend

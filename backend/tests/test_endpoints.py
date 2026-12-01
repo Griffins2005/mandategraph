@@ -9,9 +9,10 @@ from fastapi.testclient import TestClient
 from app.blockchain.events import Authority
 from app.chain import Snapshot
 from app.deployment import OWNER
+from app.parameters import encode_concordium_account
 
-OTHER = "4" + "A" * 49
-STRANGER = "3" + "B" * 49
+OTHER = encode_concordium_account(bytes([0x41]) + b"\x11" * 31)
+STRANGER = encode_concordium_account(bytes([0x32]) + b"\x22" * 31)
 from app.dispatch import dispatch
 from app.main import app, current_authority, current_settlement_text, current_snapshot
 

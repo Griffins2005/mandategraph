@@ -123,6 +123,24 @@ class TestLedger(unittest.TestCase):
         node = next(m for m in self.l.snapshot()['mandates'] if m['id'] == child)
         self.assertEqual(node['evaluator'], 'judge-official')
 
+    def test_v2_exact_grace_boundary_and_child_shorter_grace_closability(self):
+        # AUD-03 regression: exact boundary now == revoked_at + grace blocks settle and allows close;
+        # and child with shorter grace than revoked root is immediately closable once child grace ends.
+        root = self.l.create_root('owner', 'a', {'read'}, 100, 500, claim_grace=100)
+        child = self.l.delegate('a', root, 'b', {'read'}, 60, 400, claim_grace=5)
+        self.l.revoke('owner', root)   # revoked_at = 10, root grace_end = 110
+        self.l.revoke('a', child)      # revoked_at = 10, child grace_end = 15
+        # At t = 14 (inside child grace): settle allowed, close rejected.
+        self.now = 14
+        with self.assertRaises(Rejected):
+            self.l.close('a', child)
+        self.l.settle('b', child, 'read', 10, 'rcpt-14', 'ab' * 32, 'judge')
+        # At exact boundary t = 15 == 10 + 5: settle MUST fail and close MUST succeed (even though root grace is 110!).
+        self.now = 15
+        with self.assertRaises(Rejected):
+            self.l.settle('b', child, 'read', 10, 'rcpt-15', 'ab' * 32, 'judge')
+        self.assertEqual(self.l.close('a', child), 50)
+
     def test_failed_request_unchanged(self):
         before=self.l.snapshot()
         with self.assertRaises(Rejected): self.child(holder='unknown')

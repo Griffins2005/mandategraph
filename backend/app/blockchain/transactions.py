@@ -10,7 +10,7 @@ import os
 
 from app.agents.research import plan
 from app.agents.roles import ANALYST, DATA, EVALUATOR, OWNER, RESEARCH
-from app.blockchain.vouchers import SettlementVoucher, iso_to_millis
+from app.blockchain.vouchers import NETWORK_TESTNET, SettlementVoucher, iso_to_millis
 from app.evidence.artifacts import digest
 from app.evidence.verification import matches
 from app.preview import preview_delegate, preview_register, preview_root, preview_settlement
@@ -285,6 +285,7 @@ def vouchers_from_snapshot(
     *,
     contract_index: int,
     contract_subindex: int = 0,
+    network_id: int = NETWORK_TESTNET,
 ) -> list[dict]:
     """Construct v2 `settleWithVoucher` payloads strictly from finalized v2 on-chain state.
 
@@ -315,6 +316,7 @@ def vouchers_from_snapshot(
         if not evaluator:
             raise ValueError(f"mandate {mid} missing v2 evaluator field")
         voucher = SettlementVoucher(
+            network_id=network_id,
             contract_index=contract_index,
             contract_subindex=contract_subindex,
             mandate_id=mid,
@@ -343,6 +345,7 @@ def voucher_plan(
     contract_subindex: int = 0,
     *,
     contract_version: str = "v2",
+    network_id: int = NETWORK_TESTNET,
 ) -> list[dict]:
     """Build unsigned v2 `settleWithVoucher` preview signing requests for a workflow.
 
@@ -381,6 +384,7 @@ def voucher_plan(
         evidence_bytes = bytes.fromhex(artifact["hash"])
         receipt_bytes = bytes.fromhex(digest(f"{job['name']}:{artifact['hash']}"))
         voucher = SettlementVoucher(
+            network_id=network_id,
             contract_index=idx,
             contract_subindex=contract_subindex,
             mandate_id=index + 2,

@@ -114,10 +114,22 @@ ORCH_ADDR="$(resolve_addr "$ORCHESTRATOR")"
 WORK_ADDR="$(resolve_addr "$WORKER")"
 EVAL_ADDR="$(resolve_addr "$EVALUATOR")"
 
+# Re-check resolved addresses are distinct (including 29-byte Concordium alias collision check).
 UNIQUE_ADDRS="$(printf '%s\n' "$OWNER_ADDR" "$ORCH_ADDR" "$WORK_ADDR" "$EVAL_ADDR" | sort -u | wc -l | tr -d ' ')"
 if [[ "$UNIQUE_ADDRS" -ne 4 ]]; then
   echo "Error: resolved account addresses must all be distinct (aliases pointing to the same account are rejected)." >&2
   exit 2
+fi
+if [[ "$EXECUTE" -eq 1 ]]; then
+  PYTHONPATH="$REPO/backend" "$PY" - "$OWNER_ADDR" "$ORCH_ADDR" "$WORK_ADDR" "$EVAL_ADDR" <<'PYEOF'
+import sys
+from app.parameters import canonical_account_id
+ids = [canonical_account_id(a) for a in sys.argv[1:]]
+if any(x is None for x in ids):
+    sys.exit("Error: one or more resolved Concordium addresses failed Base58Check validation.")
+if len(set(ids)) != 4:
+    sys.exit("Error: two or more role addresses are Concordium aliases of the SAME 29-byte account.")
+PYEOF
 fi
 
 echo "==> [1/11] Building v2 Wasm module and embedded event schema"
@@ -129,7 +141,8 @@ EXPIRES="$("$PY" -c 'from datetime import datetime, timedelta, timezone; print((
 
 cat >"$WORK/init.json" <<EOF
 {
-  "evaluator": "$EVAL_ADDR"
+  "evaluator": "$EVAL_ADDR",
+  "network_id": 2
 }
 EOF
 
