@@ -1,7 +1,7 @@
 # MandateGraph Independent Protocol Security Audit
 
 - **Audited baseline commit:** `71a890688dd37aa6000140bfc934dbe01c28eeed`
-- **Scope:** On-chain Concordium Wasm smart contract (`contracts/mandate`), standalone gRPC v2 event indexer (`indexer/`), Python reference ledger (`mandategraph.py`), backend application boundary (`backend/`), deployment scripts (`contracts/mandate/deploy_v2.sh`), and live deployed testnet instance `<13175, 0>`.
+- **Scope:** On-chain Concordium Wasm smart contract (`contracts/mandate`), standalone gRPC v2 event indexer (`indexer/`), Python reference ledger (`mandategraph.py`), backend application boundary (`backend/`), deployment scripts (`contracts/mandate/deploy_v2.sh`), historical testnet instance `<13175, 0>`, and verifiable v2 testnet instance `<13269, 0>`.
 - **Central question:** *Can an adversarial network of independently controlled agents violate MandateGraph's promised financial, authorization, or settlement guarantees through any reachable sequence of valid or invalid operations?*
 
 ---
@@ -20,13 +20,13 @@ At baseline commit `71a89068`, **yes**—adversarial analysis uncovered **5 conf
 | **MUT-01** | **Medium** | Test coverage gap (mutation testing) | Removing the per-mandate settlement budget check survived all 21 existing Wasm tests because no test attempted to overspend a child mandate while sibling funds remained in the contract balance. | **Fixed (8/8 mutants killed)** |
 
 After applying minimal fixes and regression tests for all 6 items, **no violation** was found across:
-- **22** Wasm invariant/exploit/cryptographic/NRG integration tests (`cargo concordium test`),
+- **23** Wasm invariant/exploit/cryptographic/NRG integration tests (`cargo concordium test`),
 - **160** randomized multi-actor differential Wasm fuzz traces (~7,200+ Wasm transactions),
 - **448,401** reachable states, **682,488** transitions, and **226,850** constructive reclaim-liveness proofs in an independent bounded exhaustive BFS model checker (`audit/model_check.py`),
 - **8/8 (100.0%)** security mutants killed by `audit/mutate_contract.py`,
-- **19** Python reference ledger tests, **72** backend tests, **3** Rust indexer codec tests, and **live Concordium testnet gRPC v2 replay** of `<13175, 0>`.
+- **19** Python reference ledger tests, **87** backend tests, **4** Rust indexer codec tests, and **live Concordium testnet gRPC v2 replay** of `<13175, 0>` and `<13269, 0>`.
 
-**Residual qualification:** Core financial conservation, authority non-amplification, replay resistance, and bounded reclamation hold under Concordium account authentication and evaluator honesty within budget/scope. However, **v2 has not yet been deployed to Concordium testnet** (live testnet proof covers v1 `<13175, 0>` only), and an evaluator that actively colludes with a worker can still settle up to the mandate's bounded budget and scope because deliverable quality is attested off-chain.
+**Residual qualification:** Core financial conservation, authority non-amplification, replay resistance, and bounded reclamation hold under Concordium account authentication and evaluator honesty within budget/scope. v1 `<13175, 0>` and verifiable v2 `<13269, 0>` are both closed at `0 CCD`. The v2 proof used four distinct accounts from one identity, so it separates addresses and does not show four independent owners. An evaluator that colludes with a worker can still settle up to the mandate's bounded budget and scope, because deliverable quality is attested off-chain. The 128-descendant griefing bound was not the tree that ran on testnet.
 
 ---
 
@@ -70,16 +70,16 @@ Note that $\text{settlement\_active}(m, t)$ and $\text{closable}(m, t)$ are **st
 
 | # | Security Property | Source Inspection | Local Wasm (`invariants.rs`) | Differential Fuzz (`stateful_fuzz.rs`) | Exhaustive Bounded BFS (`audit/model_check.py`) | Mutation Testing (`audit/mutate_contract.py`) | Live Testnet (gRPC v2) |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **P1** | Global microCCD conservation ($B = F - S - R = \sum \text{avail}$) | Verified | Verified (22 tests) | Verified (160 traces) | **Exhaustive** (448,401 states) | **Killed** (`MUT-01`) | Verified on v1 `<13175,0>` (closed at `0 CCD`) |
-| **P2** | Per-mandate accounting ($\text{settled}+\text{refunded}+\text{allocated} \le \text{budget}$) | Verified | Verified | Verified | **Exhaustive** | **Killed** (`MUT-01`) | Verified on v1 `<13175,0>` |
-| **P3** | Authority & evaluator monotonicity (scope, expiry, grace, depth $\le 8$, $E_c = E_p$) | Verified | Verified | Verified | **Exhaustive** | **Killed** (`MUT-02`, `MUT-03`) | Scope/overspend verified on v1; $E_c=E_p$ unverified live (v2) |
-| **P4** | Subtree & direct fan-out griefing bounds ($\le 32$ direct, $\le 128$ per root, $\ge 1000\,\mu\text{CCD}$) | Verified | Verified | Verified | **Exhaustive** | **Killed** (`MUT-04`) | Unverified live (v2 not yet deployed) |
-| **P5** | Strict mutual exclusion of `settle` and `close` at all timestamps | Verified | Verified | Verified | **Exhaustive** | **Killed** (`MUT-07`) | Unverified live (v2) |
-| **P6** | Two-phase revocation grace-window enforcement | Verified | Verified | Verified | **Exhaustive** | **Killed** (`MUT-07`) | Unverified live (v2) |
-| **P7** | Cryptographic voucher binding (`domain`, `network_id`, `contract`, `deadline`, `receipt`, `evaluator` sig) | Verified | Verified (132 B golden vector) | Verified | Modeled (receipt uniqueness) | **Killed** (`MUT-06`, `MUT-08`) | Unverified live (v2) |
-| **P8** | Concordium 29-byte account alias canonicalization & checksum validation | Verified | Verified | Checked via `is_alias` | N/A (abstract actors) | **Killed** (`MUT-05`) | Local + backend unit tested |
-| **P9** | Reclaim liveness (no permanently trapped funds; bounded close steps) | Verified | Verified | Verified (drains to `0 CCD`) | **Exhaustive** (226,850 drain proofs) | N/A | Verified on v1 `<13175,0>` |
-| **P10** | Event-stream DAG reconstruction & `TotalsV2` reconciliation | Verified | Verified | N/A | N/A | N/A | Live 688-block replay on v1 `<13175,0>` (`reconciled: true`) |
+| **P1** | Global microCCD conservation ($B = F - S - R = \sum \text{avail}$) | Verified | Verified (23 tests) | Verified (160 traces) | **Exhaustive** (448,401 states) | **Killed** (`MUT-01`) | v1 `<13175,0>` and v2 `<13269,0>`, both closed at `0 CCD` |
+| **P2** | Per-mandate accounting ($\text{settled}+\text{refunded}+\text{allocated} \le \text{budget}$) | Verified | Verified | Verified | **Exhaustive** | **Killed** (`MUT-01`) | Both instances. v2 child settled 25 CCD of 60; root refunded 75 |
+| **P3** | Authority & evaluator monotonicity (scope, expiry, grace, depth $\le 8$, $E_c = E_p$) | Verified | Verified | Verified | **Exhaustive** | **Killed** (`MUT-02`, `MUT-03`) | v2 evaluator substitution rejected `-4`. Depth and fan-out were not exercised |
+| **P4** | Subtree & direct fan-out griefing bounds ($\le 32$ direct, $\le 128$ per root, $\ge 1000\,\mu\text{CCD}$) | Verified | Verified | Verified | **Exhaustive** | **Killed** (`MUT-04`) | Not exercised live. The v2 tree had one child |
+| **P5** | Strict mutual exclusion of `settle` and `close` at all timestamps | Verified | Verified | Verified | **Exhaustive** | **Killed** (`MUT-07`) | v2 close inside the grace window rejected `-28` |
+| **P6** | Two-phase revocation grace-window enforcement | Verified | Verified | Verified | **Exhaustive** | **Killed** (`MUT-07`) | v2 revoke, grace rejection `-28`, then close after the window |
+| **P7** | Cryptographic voucher binding (`domain`, `network_id`, `contract`, `deadline`, `receipt`, `evaluator` sig) | Verified | Verified (132 B golden vector) | Verified | Modeled (receipt uniqueness) | **Killed** (`MUT-06`, `MUT-08`) | v2 voucher settled; replay rejected `-25`. Cross-network replay was not submitted |
+| **P8** | Concordium 29-byte account alias canonicalization & checksum validation | Verified | Verified | Checked via `is_alias` | N/A (abstract actors) | **Killed** (`MUT-05`) | Four distinct canonical accounts on v2. An alias collision was not submitted |
+| **P9** | Reclaim liveness (no permanently trapped funds; bounded close steps) | Verified | Verified | Verified (drains to `0 CCD`) | **Exhaustive** (226,850 drain proofs) | N/A | Both instances drained to `0 CCD`. The 128-descendant shape was not live |
+| **P10** | Event-stream DAG reconstruction & `TotalsV2` reconciliation | Verified | Verified | N/A | N/A | N/A | v1 `51419754..=51420441` and v2 `51762740..=51763247`, both `reconciled: true` |
 
 ---
 
@@ -194,22 +194,22 @@ The 160-trace differential Wasm fuzzer is effective at catching state-accounting
 
 ## 6. Source-to-Deployment Correspondence
 
-| Dimension | Deployed Testnet Instance `<13175, 0>` | Current Audited Source (`contracts/mandate`) |
+| Dimension | Deployed v1 instance `<13175, 0>` | Verifiable v2 instance `<13269, 0>` |
 | :--- | :--- | :--- |
 | **Protocol Version** | **v1** (historical closed deployment) | **v2** (hardened audit build) |
-| **Module Reference / SHA-256** | `68085a301436910f6ad3b969804b5c7b0e4c08f954d11541a66f4abef9f17749` (on-chain) | `459f60fc2eee939d79ba773e7dd6329d939c4a994a215c3ae6baa0c700c104c8` (`mandate.wasm.v1`, 81 KB local build) |
-| **Live Testnet Verification** | Verified via native gRPC v2 (`mandate-indexer replay --contract 13175 --from-height 51419754 --to-height 51420441`): 688 blocks scanned, 0 hardcoded hashes, `"reconciled": true, "mismatches": []`, closed at `0 CCD`. | **Not yet deployed on testnet.** Verified locally in `concordium-smart-contract-testing` Wasm VM only. |
-| **Account Separation** | Single account (`3N1BvFQw3cHhVxxe3fgAbA3LZtTRMZhx4WhEJpwJjXyG837Gcg`) acted as owner, orchestrator, worker, and evaluator. | `deploy_v2.sh` requires 4 distinct accounts verified to have distinct 29-byte canonical Concordium IDs. |
-| **Verifiable Build** | Non-verifiable build. | Local build is non-verifiable; production/testnet v2 deployment MUST use `cargo concordium build --verifiable` (Docker-based reproducible build). |
+| **Module Reference** | `68085a301436910f6ad3b969804b5c7b0e4c08f954d11541a66f4abef9f17749` | Verifiable testnet module `bef440e55c7aade446b1e16a884b917b56db36041e4acc115da77f3c0c22d598` at `<13269, 0>` |
+| **Live Testnet Verification** | Verified via native gRPC v2 (`mandate-indexer replay --contract 13175 --from-height 51419754 --to-height 51420441`): 688 blocks scanned, `"reconciled": true`, closed at `0 CCD`. | Verified via `mandate-indexer` replay `51762740..=51763247`: `"reconciled": true`, `"mismatches": []`, closed at `0 CCD`. Voucher settlement `5c5a9f618e45abf0…`. |
+| **Account Separation** | Single account (`3N1BvFQw3cHhVxxe3fgAbA3LZtTRMZhx4WhEJpwJjXyG837Gcg`) acted as owner, orchestrator, worker, and evaluator. | Four distinct canonical accounts. One identity created all four; that is address separation, not independent human ownership. |
+| **Verifiable Build** | Non-verifiable build. | `cargo concordium build --verifiable`, image `concordium/verifiable-sc-wasm32v1:1`, archive `b71480294b74a5c1aef8bef6cdd71f9c02efa2c97a09468c9f8a9a3c649db33a`. |
 
-**Conclusion:** The deployed testnet contract `<13175, 0>` does **not** run the audited v2 source code. All v2 features (`settled`/`refunded` split, `MAX_OPEN_DESCENDANTS_PER_ROOT`, alias canonicalization, `network_id`, two-phase revocation, `settleWithVoucher`, embedded `Event` schema) are verified in local Wasm execution and bounded formal verification, and remain **unverified on live testnet** until a verifiable v2 deployment is authorized and executed.
+**Conclusion:** `<13175, 0>` remains the closed v1 deployment and does not run this v2 source. The verifiable v2 module is a separate testnet instance, `<13269, 0>`. Its voucher settlement, duplicate-receipt rejection, grace-window close rejection, and final `0 CCD` balance were reconciled from the event stream. Details are in [docs/execution-validation.md](execution-validation.md).
 
 ---
 
 ## 7. Prioritized Remediation Status
 
 1. **Completed (Code & Tests):** All 5 confirmed findings (`AUD-01`..`AUD-05`) and the mutation-discovered test gap (`MUT-01`) have been fixed minimally with regression tests and CI integration (`.github/workflows/ci.yml` now also runs `audit/model_check.py`).
-2. **Next Operational Step (Requires Operator Authorization & 4 Testnet Accounts):** Build `contracts/mandate` with `cargo concordium build --verifiable`, deploy v2 to testnet using `contracts/mandate/deploy_v2.sh --execute` with 4 distinct non-alias accounts (`network_id: 2`), and verify live end-to-end with `contracts/mandate/verify_v2.sh` and `mandate-indexer replay`.
+2. **Done on testnet:** `<13269, 0>` is the verifiable four-account v2 deployment. `mandate-indexer` replay `51762740..=51763247` reconciled with no mismatches and a `0 CCD` balance. See [docs/execution-validation.md](execution-validation.md).
 
 ---
 
@@ -220,4 +220,4 @@ The 160-trace differential Wasm fuzzer is effective at catching state-accounting
 3. **Bounded Model-Checking Scope (`audit/model_check.py`):** Exhaustive exploration of 448,401 states establishes that **no invariant violations exist within the explored bounded abstract model** (`ROOT_BUDGET = 2, MAX_DEPTH = 2, MAX_TOTAL_MANDATES = 3, MAX_TIME = 2`); it is **not** an unbounded proof over production parameters (`MAX_DEPTH = 8, MAX_CHILDREN = 32, MAX_OPEN_DESCENDANTS = 128`, 64-bit timestamps/budgets).
 4. **Technical vs. Economic Reclamation Liveness:** `MAX_OPEN_DESCENDANTS_PER_ROOT = 128` establishes technical liveness (at most 129 `close` calls; one measured shape costs `185,169 NRG` to close and `210,304 NRG` to create). As recorded in [docs/execution-validation.md](execution-validation.md), that fee ratio is not a proof that griefing is irrational, and full-tree reclamation fees can still exceed a small root budget.
 5. **No CIS-8004 / Sybil Identity Check:** `registerAgent` is an owner-managed allowlist of canonical 29-byte Concordium accounts; it does not attest legal identity or prevent one operator from registering multiple distinct accounts if approved by `owner`.
-6. **Unverified Live v2 Execution:** Until a verifiable v2 module is deployed on Concordium testnet with 4 distinct funded accounts and replayed via `mandate-indexer`, real-network `check_account_signature` key-threshold behavior and live NRG metering remain verified only in Concordium's official local Wasm test harness.
+6. **Live v2 is a separate instance:** `<13269, 0>` ran the verifiable v2 module with four distinct accounts. `check_account_signature` accepted the evaluator's Ed25519 voucher and rejected the replay. Live NRG on the successful economic calls was 10 below the local Wasm measurements, at `0.010547 CCD/NRG`. One identity created all four accounts.

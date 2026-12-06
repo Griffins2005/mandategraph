@@ -8,7 +8,7 @@ Amounts are integer microCCD. 1 CCD = 1,000,000 microCCD. See [docs/spec.md](spe
 
 Each mandate in `contracts/mandate` (v2) stores `parent`, `issuer`, `holder`, `evaluator`, `scope`, `budget`, `settled`, `refunded`, `allocated`, `active_children`, `open_descendants`, `expires`, `claim_grace_ms`, `revoked_at`, `delegable`, and `closed`.
 
-`available = budget - settled - refunded - allocated`. The invariant on every node is `settled + refunded + allocated <= budget`, and globally `contract_balance == total_funded - total_settled - total_refunded`.
+`available = budget - settled - refunded - allocated`. That is the amount a new child or a settlement may consume. A closed mandate is not spendable: settlement already rejects it, and the indexer and dashboard report its spendable balance as `0`. A child close returns the unused reservation to the parent and does not rewrite that remainder onto the child. The invariant on every node is `settled + refunded + allocated <= budget`, and globally `contract_balance == total_funded - total_settled - total_refunded`.
 
 Scope bits: `1` read, `2` analyze. A child scope must be a non-empty subset of its parent. A child expiry must be in the future and no later than its parent's expiry. A child `claim_grace_ms` must be no larger than its parent's `claim_grace_ms`.
 
@@ -44,4 +44,4 @@ The contract embeds `event = "Event"` in its module schema (`AgentRegistered`, `
 
 ## What a rejection means
 
-A rejected call does not emit a contract event and does not change balances. The chain still records the rejected transaction.
+A rejected call does not emit a contract event and does not change balances. The chain still records the rejected transaction. On the historical v1 contract `<13175, 0>`, a budget overspend rejects with code `-15`. On the v2 contract `<13269, 0>` the same rejection is `-18`. The other v2 codes observed on that instance are `Unauthorized` `-4`, `DuplicateReceipt` `-25`, and `NotClosable` `-28`. Concordium assigns these as `-1, -2, ...` in the order of `ContractError`.

@@ -44,6 +44,8 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 cargo run -- snapshot --contract 13175
 cargo run -- replay --contract 13175 --from-height 51419754 --to-height 51420441
+cargo run -- snapshot --contract 13269
+cargo run -- replay --contract 13269 --from-height 51762740 --to-height 51763247
 ```
 
 ## Python reference model & backend
@@ -76,6 +78,6 @@ npm run dev
 
 ## Testnet deployment status
 
-Testnet contract `13175,0` (`docs/deployment.md`) is the recorded v1 deployment (100 CCD funded, 60 CCD delegated, 50 CCD overspend rejected with code `-15`, 25 CCD settled, 75 CCD refunded, `0 CCD` remaining). It used one testnet account for all roles and pre-dates the v2 contract changes above. Do not rerun `deploy.sh` casually; it funds a new root mandate. For a fresh four-account v2 deployment (dry-run by default), use `contracts/mandate/deploy_v2.sh` and verify via `contracts/mandate/verify_v2.sh`.
+The default API and this dashboard read testnet contract `<13175, 0>` (`docs/deployment.md`), the closed v1 deployment: 100 CCD funded, 60 CCD delegated, 50 CCD overspend rejected with code `-15`, 25 CCD settled, 75 CCD refunded, `0 CCD` remaining. One account held every role. Do not rerun `deploy.sh`; it funds a new root. The verifiable v2 instance is `<13269, 0>`, also closed at `0 CCD`, with overspend code `-18`. `contracts/mandate/deploy_v2.sh` is dry-run by default, and `--execute` submits a new deployment. Verify either instance with `contracts/mandate/verify_v2.sh`. Set `MANDATEGRAPH_DEPLOYMENT_FILE` to the v2 manifest before expecting the API to read `<13269, 0>`.
 
 Official Concordium docs: [Smart Contracts Quick Start](https://docs.concordium.com/en/mainnet/docs/smart-contracts/guides/quick-start.html) and [Agent Registry](https://docs.concordium.com/en/mainnet/technical-reference/agent-registry/index.html). Never use mainnet addresses on testnet.

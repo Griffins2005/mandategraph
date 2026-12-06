@@ -111,6 +111,7 @@ def verified_history(fetch=None) -> list[dict]:
 
 
 def overspend_blocked(text: str) -> bool:
+    """The recorded v1 `<13175, 0>` overspend. v2 `BudgetExceeded` is code `-18`."""
     parsed = parse_status(text)
     return parsed["rejected"] and parsed["entrypoint"] == "delegate" and parsed["code"] == -15
 

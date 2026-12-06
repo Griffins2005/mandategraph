@@ -89,6 +89,34 @@ class DeploymentConfigTests(unittest.TestCase):
                 {**base, "roles": {**base["roles"], "evaluator": _acct(1, alias=42)}}
             )
 
+    def test_manifest_stores_a_repo_relative_schema_path(self):
+        cfg = DeploymentConfig.from_dict(
+            {
+                "network": "testnet",
+                "network_id": 2,
+                "endpoint": "https://grpc.testnet.concordium.com:20000",
+                "contract": {"index": 13269, "subindex": 0, "name": "mandategraph_v2"},
+                "protocol_version": "v2",
+                "module_ref": "a" * 64,
+                "schema_path": "contracts/mandate/.deploy-v2/schema.bin",
+                "deployment_block": {"height": 51762740, "hash": "b" * 64},
+                "roles": {
+                    "owner": OWNER,
+                    "orchestrator": ORCH,
+                    "worker": WORKER,
+                    "evaluator": EVALUATOR,
+                },
+            }
+        )
+        self.assertEqual(
+            cfg.to_dict()["schema_path"],
+            "contracts/mandate/.deploy-v2/schema.bin",
+        )
+        outside = cfg.to_dict()
+        outside["schema_path"] = "/tmp/schema.bin"
+        loaded = DeploymentConfig.from_dict(outside)
+        self.assertEqual(str(loaded.to_dict()["schema_path"]), "/tmp/schema.bin")
+
     def test_snapshot_verification_blocks_v1_v2_and_module_mixing(self):
         v2_cfg = DeploymentConfig(
             network="testnet",
@@ -515,7 +543,7 @@ class SinglePathVoucherAndRepoAuditServiceTests(unittest.TestCase):
         param = format_voucher_update_param(req, sigs)
         self.assertEqual(param["voucher"]["mandate_id"], 42)
         self.assertEqual(param["voucher"]["claim_deadline"], "2026-12-31T23:59:59.456Z")
-        self.assertEqual(param["signatures"], sigs)
+        self.assertEqual(param["signatures"], [[0, [[0, {"Ed25519": ["ab" * 64]}]]]])
 
         # Malformed signature length must be rejected.
         with self.assertRaises(ValueError):

@@ -314,7 +314,7 @@ function WorkflowRun() {
               <span>
                 Evaluator {item.evaluator} signs 132 B payload ({item.signing_bytes_hex.slice(0, 20)}…) for submitter{" "}
                 {item.submitter}. Status: {item.status}
-                {item.preview_only ? " (target v2 contract not yet deployed)." : "."}
+                {item.preview_only ? " Preview only: this voucher comes from the reference ledger and is not submittable." : "."}
               </span>
             </p>
           ))}

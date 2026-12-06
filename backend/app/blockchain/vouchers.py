@@ -242,9 +242,21 @@ def validate_account_signatures(signatures: dict) -> dict:
 
 
 def format_voucher_update_param(request: dict, signatures: dict) -> dict:
-    """Build the exact JSON parameter for `mandate.settleWithVoucher` from an executable voucher + signatures."""
+    """Build the schema JSON for `mandate.settleWithVoucher`.
+
+    Concordium serializes `AccountSignatures` as a map of maps, and each
+    signature as the `Ed25519` enum whose single field is a hex string.
+    """
     voucher = assert_executable_voucher(request)
+    normalized = validate_account_signatures(signatures)
+    encoded = [
+        [
+            int(cred_idx),
+            [[int(key_idx), {"Ed25519": [sig_hex]}] for key_idx, sig_hex in keys.items()],
+        ]
+        for cred_idx, keys in normalized.items()
+    ]
     return {
         "voucher": voucher.to_contract_json(),
-        "signatures": validate_account_signatures(signatures),
+        "signatures": encoded,
     }

@@ -1,9 +1,9 @@
-"""Authoritative deployment bindings and historical v1 testnet record.
+"""Authoritative deployment bindings and the two closed Concordium testnet records.
 
-Preserves the closed v1 testnet deployment (<13175, 0>) verbatim while providing
-one typed `DeploymentConfig` that binds network, contract instance, module
-reference, protocol version, schema path, deployment block, and approved
-canonical signing accounts so v1 and v2 state can never be accidentally mixed.
+`<13175, 0>` is the historical v1 instance. `<13269, 0>` is the verifiable v2
+instance. `DeploymentConfig` binds network, contract, module, protocol version,
+schema, deployment block, and canonical roles so those records cannot be mixed.
+The default loader still returns the v1 instance.
 """
 
 from __future__ import annotations
@@ -16,6 +16,14 @@ from pathlib import Path
 from app.parameters import canonical_account_id, decode_concordium_account
 
 REPO = Path(__file__).resolve().parents[2]
+
+
+def _manifest_schema_path(schema: Path) -> str:
+    """Store a repo-relative schema path so a manifest survives a checkout move."""
+    try:
+        return schema.resolve().relative_to(REPO).as_posix()
+    except ValueError:
+        return str(schema)
 
 OWNER = "3N1BvFQw3cHhVxxe3fgAbA3LZtTRMZhx4WhEJpwJjXyG837Gcg"
 EVALUATOR = OWNER
@@ -31,6 +39,19 @@ CONTRACT = {
     "evaluator": EVALUATOR,
 }
 
+V2_CONTRACT = {
+    "index": 13269,
+    "subindex": 0,
+    "name": "mandategraph_v2",
+    "module": "bef440e55c7aade446b1e16a884b917b56db36041e4acc115da77f3c0c22d598",
+    "owner": OWNER,
+    "orchestrator": "3xeGRMBd3JtS7MXJVz3v4SyxN6ax8mwdcDL4w8pZyKqHuHXa5E",
+    "worker": "32YbTAHTmUrm2KcVF9NkweZNHufH6NipYGQMwS49BKHWy8XXgs",
+    "evaluator": "396JdNWDzNvxkdrxfkGiVqmD2G2CFqRj8du8zAYFVhpLhmeweF",
+    "init_height": 51762740,
+    "init_block": "771e2e161977e35213fdbb732ad1f8995ec4bbbceb34f34654759c1470a823e6",
+}
+
 TRANSACTIONS = [
     {"ok": True, "kind": "deploy", "hash": "1dfcd53081e5e8b06b456e66fe97584127f03ccb00e3d421966b7c71fa63be0e", "summary": "Module deployed", "detail": "420.75 CCD"},
     {"ok": True, "kind": "init", "hash": "632cc22323be04fca1b532c9f0a30b0207938a0d9a045e4744c975276203f0ae", "summary": "Contract 13175,0 initialized", "detail": "8.82 CCD"},
@@ -43,6 +64,32 @@ TRANSACTIONS = [
     {"ok": True, "kind": "close", "hash": "2c69df9a3d77f00a82582bd15dfd9e25f64f53efa65ac4fd3d53377f756b2b6d", "summary": "Child closed, 35 CCD released", "detail": "10.06 CCD"},
     {"ok": True, "kind": "close", "hash": "45f9d52ff8950e0387935fb08d49bea0f7d8fd23ac06bde1208e09f4f20025ff", "summary": "Root closed, 75 CCD refunded", "detail": "11.10 CCD"},
 ]
+
+V2_TRANSACTIONS = [
+    {"ok": True, "kind": "deploy", "hash": "b0ecca08fe83c7241e3884446b117771061b5b1c1d510ae28ea730413944fa16", "summary": "Verifiable v2 module deployed", "detail": "module bef440e55c7aade4…"},
+    {"ok": True, "kind": "init", "hash": "30270d3a3d9cde071c654fc03a3780b3b964da6d69f9fba1a8411d6e76e44031", "summary": "Contract 13269,0 initialized", "detail": "12.139615 CCD"},
+    {"ok": True, "kind": "registerAgent", "hash": "773dd39bf91b13451d5a69cb12b9b23420c96cc92cd9a5f1ce3d583e2b116b93", "summary": "Orchestrator registered", "detail": "11.243118 CCD"},
+    {"ok": True, "kind": "registerAgent", "hash": "bc43f97ca2a3faee7a425ca0035ff4ba9cc859106aab2ee0353b66ce6ea8d43a", "summary": "Worker registered", "detail": "11.907580 CCD"},
+    {"ok": True, "kind": "createRoot", "hash": "e0e4f23182c83217f1bedb820198a4cd4965da90fd831cd600b9e5b101102224", "summary": "Root funded with 100 CCD", "detail": "13.774007 CCD"},
+    {"ok": True, "kind": "delegate", "hash": "c25d4c12f944033e340aecbdbdcb52d1cf6c20fd4e59aa4aeb9e84b4a6adcbe4", "summary": "Child reserved 60 CCD", "detail": "17.222782 CCD"},
+    {"ok": False, "kind": "delegate", "hash": "c738d8528312696f201841a2b6e9e9009c74fb7d3c6dcc102b0f1568150ccf14", "summary": "50 CCD overspend rejected", "detail": "BudgetExceeded · code -18 · 7.815114 CCD"},
+    {"ok": False, "kind": "delegate", "hash": "4c23d84addf7241efa2dbd1af9b1ee4c572dadcb64e6a60201b559d38e22f7ac", "summary": "Evaluator substitution rejected", "detail": "Unauthorized · code -4 · 8.152609 CCD"},
+    {"ok": True, "kind": "settleWithVoucher", "hash": "5c5a9f618e45abf01d42580388a4d34290a26d0b503ad0a4c2fb9ad962b9ea1d", "summary": "Paid 25 CCD on mandate 2 by voucher", "detail": "23.540263 CCD"},
+    {"ok": False, "kind": "settleWithVoucher", "hash": "39f675ebe8e598b6e7470e63bcea711a8065220d031c59b1992ec14ea4775d8c", "summary": "Voucher replay rejected", "detail": "DuplicateReceipt · code -25 · 12.624415 CCD"},
+    {"ok": True, "kind": "revoke", "hash": "4d4ff7b7f722d3e3a66543d86e54da8ea1a80f5aff87d3112fa1b21d8b83addf", "summary": "Root revoked", "detail": "12.740429 CCD"},
+    {"ok": False, "kind": "close", "hash": "2c95ac0be229786988a4bc98548cd321485910bfbb70ca6d45a7510f8c326f83", "summary": "Close inside grace rejected", "detail": "NotClosable · code -28 · 7.097938 CCD"},
+    {"ok": True, "kind": "close", "hash": "b8784ffa772dac441a5390998213bd385edee083e4367ddaa96e05aa4f437672", "summary": "Child closed, 35 CCD released", "detail": "15.029066 CCD"},
+    {"ok": True, "kind": "close", "hash": "e953c477098c53785b940c9e0f12dec94e65bed8685642d6068aa72d586d6989", "summary": "Root closed, 75 CCD refunded", "detail": "15.598588 CCD"},
+]
+
+
+def recorded_receipts(contract_index: int) -> list[dict]:
+    """Historical receipts for a known testnet instance. Other indexes have none."""
+    if contract_index == V2_CONTRACT["index"]:
+        return V2_TRANSACTIONS
+    if contract_index == CONTRACT["index"]:
+        return TRANSACTIONS
+    return []
 
 
 class DeploymentMismatchError(ValueError):
@@ -101,7 +148,7 @@ class DeploymentConfig:
             },
             "protocol_version": self.protocol_version,
             "module_ref": self.module_ref.lower(),
-            "schema_path": str(self.schema_path),
+            "schema_path": _manifest_schema_path(self.schema_path),
             "deployment_block": {
                 "height": self.deployment_block_height,
                 "hash": self.deployment_block_hash,

@@ -1,5 +1,7 @@
 # Demo path
 
+This walkthrough is the default API, which reads the closed v1 contract `<13175, 0>`. The v2 contract `<13269, 0>` is a separate closed instance. Its vouchers, reject codes, and four accounts are in [execution-validation.md](execution-validation.md). The page shows v2 only when `MANDATEGRAPH_DEPLOYMENT_FILE` points at that manifest.
+
 Open http://localhost:5173 with the frontend dev server running. The contract read takes a few seconds.
 
 1. The header shows contract `13175,0` holding **0 CCD**.

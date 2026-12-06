@@ -87,7 +87,66 @@ class ChainReadTests(unittest.TestCase):
         self.assertEqual(payload["balance"], "100000000")
         self.assertEqual(payload["mandates"][0]["spent"], "25000000")
         self.assertEqual(payload["block"], "ab" * 32)
+        self.assertEqual(payload["contract"]["index"], 13175)
         self.assertEqual(len(payload["receipts"]), 10)
+
+    def test_v2_snapshot_keeps_its_own_contract_and_receipts(self):
+        snapshot = Snapshot(
+            balance=0,
+            block="cd" * 32,
+            contract_index=13269,
+            module="bef440e55c7aade446b1e16a884b917b56db36041e4acc115da77f3c0c22d598",
+            version="v2",
+            mandates=[],
+        )
+        payload = graph_payload(snapshot)
+        self.assertEqual(payload["contract"]["index"], 13269)
+        self.assertEqual(payload["version"], "v2")
+        self.assertEqual(payload["receipts"][6]["detail"], "BudgetExceeded · code -18 · 7.815114 CCD")
+        self.assertEqual(len(payload["receipts"]), 14)
+
+    def test_closed_mandate_has_no_spendable_balance(self):
+        from app.chain import normalize
+
+        closed_child = normalize(
+            2,
+            {
+                "budget": 60_000_000,
+                "settled": 25_000_000,
+                "refunded": 0,
+                "allocated": 0,
+                "parent": {"Some": [1]},
+                "issuer": "orch",
+                "holder": "worker",
+                "evaluator": "eval",
+                "scope": 1,
+                "expires": "2027-01-05T19:24:40Z",
+                "delegable": False,
+                "revoked": False,
+                "closed": True,
+            },
+        )
+        self.assertEqual(closed_child["available"], 0)
+        self.assertEqual(closed_child["spent"], 25_000_000)
+        self.assertEqual(closed_child["refunded"], 0)
+        open_root = normalize(
+            1,
+            {
+                "budget": 100,
+                "spent": 0,
+                "allocated": 0,
+                "parent": None,
+                "issuer": "owner",
+                "holder": "owner",
+                "scope": 3,
+                "expires": "2026-12-28T20:39:16Z",
+                "delegable": True,
+                "revoked": False,
+                "closed": False,
+            },
+        )
+        self.assertEqual(open_root["available"], 100)
+        self.assertEqual(open_root["refunded"], 0)
 
     def test_a_second_read_within_twenty_seconds_is_cached(self):
         import app.chain as chain

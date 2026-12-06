@@ -7,7 +7,13 @@ import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from app.deployment import CONTRACT, TRANSACTIONS, DeploymentConfig, load_deployment, verify_snapshot_matches_deployment
+from app.deployment import (
+    CONTRACT,
+    DeploymentConfig,
+    load_deployment,
+    recorded_receipts,
+    verify_snapshot_matches_deployment,
+)
 
 REPO = Path(__file__).resolve().parents[2]
 SCHEMA = REPO / "contracts" / "mandate" / ".deploy" / "schema.bin"
@@ -84,10 +90,24 @@ def parent_id(parent: object) -> int | None:
 
 
 def normalize(mandate_id: int, raw: dict) -> dict:
+    """Normalize a `getMandate` view.
+
+    v1 stores `spent`. v2 stores `settled` and `refunded`. A closed mandate has
+    no spendable balance: a child close releases the remainder to its parent
+    without writing that remainder onto the child.
+    """
     budget = int(raw["budget"])
-    spent = int(raw["spent"])
     allocated = int(raw["allocated"])
-    return {
+    closed = bool(raw["closed"])
+    if "settled" in raw:
+        spent = int(raw["settled"])
+        refunded = int(raw["refunded"])
+        raw_available = budget - spent - refunded - allocated
+    else:
+        spent = int(raw["spent"])
+        refunded = int(raw.get("refunded", 0))
+        raw_available = budget - spent - allocated
+    view = {
         "id": mandate_id,
         "parent": parent_id(raw["parent"]),
         "issuer": raw["issuer"],
@@ -95,13 +115,17 @@ def normalize(mandate_id: int, raw: dict) -> dict:
         "scope": int(raw["scope"]),
         "budget": budget,
         "spent": spent,
+        "refunded": refunded,
         "allocated": allocated,
-        "available": budget - spent - allocated,
+        "available": 0 if closed else raw_available,
         "expires": raw["expires"],
         "delegable": bool(raw["delegable"]),
         "revoked": bool(raw["revoked"]),
-        "closed": bool(raw["closed"]),
+        "closed": closed,
     }
+    if raw.get("evaluator") is not None:
+        view["evaluator"] = raw["evaluator"]
+    return view
 
 
 def held_balance(mandates: list[dict]) -> int:
@@ -223,12 +247,12 @@ def graph_payload(snapshot: Snapshot) -> dict:
     return {
         "version": snapshot.version,
         "source": snapshot.source,
-        "contract": {"index": CONTRACT["index"], "subindex": CONTRACT["subindex"]},
-        "module": CONTRACT["module"],
+        "contract": {"index": snapshot.contract_index, "subindex": snapshot.contract_subindex},
+        "module": snapshot.module,
         "block": snapshot.block,
         "balance": str(snapshot.balance),
         "mandates": mandates,
-        "receipts": TRANSACTIONS,
+        "receipts": recorded_receipts(snapshot.contract_index),
     }
 
 

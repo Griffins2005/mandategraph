@@ -13,6 +13,7 @@ import argparse
 from hashlib import sha256
 import json
 from pathlib import Path
+import subprocess
 import sys
 
 from app.blockchain.executor import LiveExecutionGuardError, execute_call
@@ -33,11 +34,28 @@ from app.blockchain.journal import (
     ExecutionJournal,
     UncertainExecutionError,
 )
-from app.chain import _run
+from app.chain import strip_ansi
 from app.deployment import DeploymentConfig, load_deployment
 from app.parameters import same_concordium_account
 
 SCHEMA_CONTRACT = "mandate"
+
+
+def _patient_run(args: list[str]) -> str:
+    """Run concordium-client long enough for testnet finality.
+
+    `--no-confirm` still waits until the transaction is finalized. The shared
+    helper times out at 60 seconds, which can kill a client after broadcast
+    and leave the journal without a transaction hash.
+    """
+    completed = subprocess.run(
+        ["concordium-client", *args],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    return strip_ansi(completed.stdout + "\n" + completed.stderr)
 
 
 def _grpc(ip: str, port: int) -> list[str]:
@@ -195,7 +213,7 @@ def deploy_module(
             sender_name,
             "--no-confirm",
         ],
-        runner=runner or _run,
+        runner=runner or _patient_run,
         verifier=verifier or (lambda tx: verify_finality(tx, version="v2")),
         check=check,
     )
@@ -288,7 +306,7 @@ def initialize_contract(
             contract_name,
             "--no-confirm",
         ],
-        runner=runner or _run,
+        runner=runner or _patient_run,
         verifier=verifier or (lambda tx: verify_finality(tx, version="v2")),
         check=check,
     )
@@ -358,7 +376,7 @@ def update_contract(
         execute=True,
         version=deployment.protocol_version,
         energy=energy,
-        runner=runner,
+        runner=runner or _patient_run,
         verifier=verifier,
         intended=intended,
         journal=journal,

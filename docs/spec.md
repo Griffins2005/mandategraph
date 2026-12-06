@@ -59,6 +59,8 @@ For any mandate \(m\):
 \text{available}(m) = m.\text{budget} - m.\text{settled} - m.\text{refunded} - m.\text{allocated}
 \]
 
+`available(m)` is the spendable remainder while \(m\) is open. Settlement and delegation already fail once \(m.\text{closed}\) is set. A child `close` releases the unused reservation to the parent and leaves the child's stored remainder unchanged, so views that report a spendable balance use `0` for a closed mandate.
+
 Let \(\text{anc}(m) = [m_0, m_1, \dots, m_{k-1}]\) be the ancestor chain from \(m_0 = m\) to its root \(m_{k-1}\), with \(1 \le k \le \text{MAX\_DEPTH}\).
 
 1. **Delegation-active** at slot time \(t\):

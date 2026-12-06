@@ -5,7 +5,7 @@
   - `rustc 1.100.1 (20ddd0171 2026-11-25)`
   - `cargo-concordium 5.0.0`
   - `concordium-client 10.0.0`
-  - Local v2 Wasm artifact: `contracts/mandate/mandate.wasm.v1` (87.35 kB with 8,764 B embedded schema; SHA-256 `459f60fc2eee939d79ba773e7dd6329d939c4a994a215c3ae6baa0c700c104c8`)
+- **Verifiable v2 artifact:** module `bef440e55c7aade446b1e16a884b917b56db36041e4acc115da77f3c0c22d598` (82.968 kB). Built with `cargo concordium build --verifiable` in image `concordium/verifiable-sc-wasm32v1:1`. Source archive `b71480294b74a5c1aef8bef6cdd71f9c02efa2c97a09468c9f8a9a3c649db33a`. Git HEAD at build time `4d28108143dafe2d8294fd7ce52bbd17cb4c903f`.
 - **Historical v1 deployment preserved untouched:** Testnet contract `<13175, 0>`, module `68085a301436910f6ad3b969804b5c7b0e4c08f954d11541a66f4abef9f17749`, closed at `0 CCD`.
 
 ---
@@ -20,8 +20,8 @@
 | 4. Real commissioned worker service & independent evaluator verification | **Verified locally** | `backend/app/agents/repo_audit_service.py`: worker reads real files on disk (`contracts/mandate/src/*.rs` + `Cargo.lock`), computes real SHA-256 digests, line counts, and unsafe-block counts; evaluator independently re-reads disk and rejects any tampered file hash or receipt. |
 | 5. Cryptographic 132-byte voucher with millisecond-precision deadline | **Verified locally in Wasm VM** | `invariants.rs::measure_v2_entrypoint_nrg_and_ms_deadline_voucher_economics` redeems a real Ed25519-signed 132-byte voucher (`network_id=2`, `.456` ms deadline) from the worker account via `host.check_account_signature`, matching Python `vouchers.py` bit-for-bit. |
 | 6. Crash recovery & transaction idempotency without duplicate payments | **Verified locally** | `backend/app/blockchain/journal.py` (SQLite) + `executor.py`: interrupting after submission (`SUBMITTED_UNKNOWN`) resolves via `verify_finality(tx_hash)` on restart with **0** duplicate submissions; interrupting mid-submission before `tx_hash` (`SUBMITTING`) halts explicitly with `UncertainExecutionError`. |
-| 7. Zero-placeholder stateful v2 deployment pipeline | **Verified in dry-run** | `contracts/mandate/deploy_v2.sh`: extracts real `CONTRACT_INDEX`, `MODULE_REF`, `INIT_BLOCK_HEIGHT`, `ROOT_ID`, `CHILD_ID`, `CLOSE_BLOCK_HEIGHT` via `mandate-indexer locate`; builds post-deployment 132-byte voucher from finalized snapshot; never silently falls back to direct `settle`. |
-| 8. Live 4-account Concordium testnet v2 deployment & live voucher redemption | **BLOCKED (external prerequisite)** | Local `concordium-client config show` currently contains only **1** testnet account (`owner -> 3N1BvFQw3cHhVxxe3fgAbA3LZtTRMZhx4WhEJpwJjXyG837Gcg`). **3 additional distinct funded canonical testnet accounts** (`orchestrator`, `worker`, `evaluator`) + explicit operator authorization are required before running `deploy_v2.sh --execute`. |
+| 7. Stateful v2 deployment pipeline | **Used on testnet** | `contracts/mandate/deploy_v2.sh` deployed `<13269, 0>`, extracted the contract index, module reference, mandate ids, and close height from `mandate-indexer`, and settled with a 132-byte voucher. It does not fall back to direct `settle`. Dry-run remains the default. |
+| 8. Live 4-account Concordium testnet v2 deployment & live voucher redemption | **Verified on testnet** | Verifiable module `bef440e55c7aade446b1e16a884b917b56db36041e4acc115da77f3c0c22d598` initialized as `<13269, 0>` at block `51762740`. Four distinct accounts. Worker redeemed a 132-byte evaluator voucher (`5c5a9f618e45abf01d42580388a4d34290a26d0b503ad0a4c2fb9ad962b9ea1d`, `via_voucher: true`). Replay rejected with `-25`. `mandate-indexer` replay `51762740..=51763247` returned `"reconciled": true` and contract balance `0`. v1 `<13175, 0>` was not modified. |
 
 ---
 
@@ -52,6 +52,17 @@ Measured directly in Concordium's Wasm smart-contract testing VM (`contracts/man
 | `close` (child) | `1,435 NRG` | `12.20 CCD` |
 | `close` (root, 75 CCD refund) | `1,489 NRG` | `12.66 CCD` |
 
+The same entrypoints on testnet contract `<13269, 0>` metered 10 NRG below those Wasm figures, at a live rate of `10,546.712` microCCD per NRG (`0.010547 CCD/NRG`), not the older `0.00850` rate:
+
+| V2 Entrypoint | Live NRG | Live fee |
+| :--- | ---: | ---: |
+| `createRoot` | `1,306` | `13.774007 CCD` |
+| `delegate` | `1,633` | `17.222782 CCD` |
+| `settleWithVoucher` | `2,232` | `23.540263 CCD` |
+| `revoke` | `1,208` | `12.740429 CCD` |
+| `close` (child) | `1,425` | `15.029066 CCD` |
+| `close` (root) | `1,479` | `15.598588 CCD` |
+
 ### Technical Liveness vs. Economic Liveness for `MAX_OPEN_DESCENDANTS_PER_ROOT = 128`
 
 - **Technical liveness:** Guaranteed. Every open tree drains in at most `129` `close` transactions (`128 * 1,435 + 1,489 = 185,169 NRG` total).
@@ -60,7 +71,9 @@ Measured directly in Concordium's Wasm smart-contract testing VM (`contracts/man
 
 ---
 
-## 4. Exact Prerequisites & Commands to Unblock Live 4-Account V2 Testnet Execution
+## 4. Repeating the live v2 deployment
+
+The run in section 6 already produced `<13269, 0>`. These commands create another contract. Do that only with a new authorization. `--execute` without `MANDATEGRAPH_SKIP_BUILD=1` rebuilds the module; a rebuild changes the artifact hash and will not resume the existing journal.
 
 1. **Create and fund 3 additional distinct canonical testnet accounts** (using Concordium Browser Wallet / Concordium Mobile Wallet on Testnet, exported and imported into `concordium-client`):
    ```sh
@@ -114,4 +127,31 @@ Live `execute=True` now requires a deployment manifest, a complete `IntendedTran
 
 The parameter digest for a live update is the schema-serialized parameter from `mandate-indexer encode`, not the JSON text. Module deployment records the Wasm artifact hash as the intent and the chain module reference from the finalized `module_deployed` effect.
 
-**Still blocked:** this machine's Concordium client has one testnet account, `owner` (`3N1BvFQw3cHhVxxe3fgAbA3LZtTRMZhx4WhEJpwJjXyG837Gcg`). Live v2 still needs three more distinct funded accounts (`orchestrator`, `worker`, `evaluator`), an external evaluator signer, and explicit authorization. No testnet transaction was submitted for these experiments. CIS-8004 identity binding is not part of this execution-boundary fix.
+The live run is recorded in section 6. `deploy_v2.sh` now encodes `Option` as `{ "None": [] }` or `{ "Some": [address] }`, encodes `AccountSignatures` as the schema map of `Ed25519` hex strings, and expects the v2 reject codes (`Unauthorized` `-4`, `BudgetExceeded` `-18`, `DuplicateReceipt` `-25`, `NotClosable` `-28`). Those codes follow the enum order in `contracts/mandate/src/errors.rs`. The v1 overspend on `<13175, 0>` remains code `-15`. A rerun reuses the finalized root expiry so it does not bind a new intent to an already finalized step. CIS-8004 identity binding is not part of this deployment.
+
+---
+
+## 6. Live v2 proof, testnet contract `<13269, 0>`
+
+Roles are four distinct testnet accounts from one identity. Addresses are distinct; this is not a check that four different people hold the keys.
+
+| Step | Transaction | Outcome |
+| :--- | :--- | :--- |
+| Module deploy | `b0ecca08fe83c7241e3884446b117771061b5b1c1d510ae28ea730413944fa16` | module `bef440e55c7aade446b1e16a884b917b56db36041e4acc115da77f3c0c22d598` |
+| Init | `30270d3a3d9cde071c654fc03a3780b3b964da6d69f9fba1a8411d6e76e44031` | `<13269, 0>` at height `51762740` |
+| Register orchestrator | `773dd39bf91b13451d5a69cb12b9b23420c96cc92cd9a5f1ce3d583e2b116b93` | accepted |
+| Register worker | `bc43f97ca2a3faee7a425ca0035ff4ba9cc859106aab2ee0353b66ce6ea8d43a` | accepted |
+| `createRoot` 100 CCD | `e0e4f23182c83217f1bedb820198a4cd4965da90fd831cd600b9e5b101102224` | mandate 1, holder orchestrator |
+| `delegate` 60 CCD | `c25d4c12f944033e340aecbdbdcb52d1cf6c20fd4e59aa4aeb9e84b4a6adcbe4` | mandate 2, holder worker |
+| 50 CCD overspend | `c738d8528312696f201841a2b6e9e9009c74fb7d3c6dcc102b0f1568150ccf14` | rejected `-18` |
+| Evaluator substitution | `4c23d84addf7241efa2dbd1af9b1ee4c572dadcb64e6a60201b559d38e22f7ac` | rejected `-4` |
+| `settleWithVoucher` 25 CCD | `5c5a9f618e45abf01d42580388a4d34290a26d0b503ad0a4c2fb9ad962b9ea1d` | `via_voucher: true` |
+| Voucher replay | `39f675ebe8e598b6e7470e63bcea711a8065220d031c59b1992ec14ea4775d8c` | rejected `-25` |
+| `revoke` root | `4d4ff7b7f722d3e3a66543d86e54da8ea1a80f5aff87d3112fa1b21d8b83addf` | accepted |
+| `close` inside grace | `2c95ac0be229786988a4bc98548cd321485910bfbb70ca6d45a7510f8c326f83` | rejected `-28` |
+| `close` child | `b8784ffa772dac441a5390998213bd385edee083e4367ddaa96e05aa4f437672` | released 35 CCD to the parent |
+| `close` root | `e953c477098c53785b940c9e0f12dec94e65bed8685642d6068aa72d586d6989` | refunded 75 CCD to owner |
+
+Final totals: funded `100000000`, settled `25000000`, refunded `75000000`, on-chain balance `0`. Replay from `51762740` to `51763247` reconciled at block `1f9ac0068badfa9d1f9706f317e837785a5f73b5857d75f9b9a9841193e06a87` with no mismatches.
+
+A closed child still stores its pre-close remainder in `budget - settled - refunded - allocated`. Settlement is already impossible because `closed` is set. The indexer now reports that mandate's spendable `available` as `0`.

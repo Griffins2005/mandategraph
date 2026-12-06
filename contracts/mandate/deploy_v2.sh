@@ -22,12 +22,12 @@
 #   4. Register orchestrator and worker accounts
 #   5. Fund 100 CCD root mandate; extract finalized ROOT_ID from Created event
 #   6. Delegate 60 CCD child mandate; extract finalized CHILD_ID from Created event
-#   7. Adversarial checks: reject 50 CCD overspend (-15) & evaluator substitution (-12)
+#   7. Adversarial checks: reject 50 CCD overspend (-18) & evaluator substitution (-4)
 #   8. Run real worker task (repo_audit_service) + independent evaluator verification,
 #      build executable 132-byte SettlementVoucher from finalized v2 snapshot (ms deadline),
 #      invoke --voucher-signer-cmd to obtain evaluator AccountSignatures, submit
-#      settleWithVoucher from worker, verify transfer, and reject duplicate replay (-21)
-#   9. Two-phase revocation: revoke ROOT_ID & assert premature close fails (-23) inside grace
+#      settleWithVoucher from worker, verify transfer, and reject duplicate replay (-25)
+#   9. Two-phase revocation: revoke ROOT_ID & assert premature close fails (-28) inside grace
 #  10. Wait for claim_grace_ms, close CHILD_ID & ROOT_ID, capture real CLOSE_BLOCK_HEIGHT
 #  11. Independently reconcile full execution via verify_v2.sh (mandate-indexer replay)
 #
@@ -164,19 +164,27 @@ PYEOF
 fi
 
 echo "==> [1/11] Building v2 Wasm module and embedded event schema (verifiable=$VERIFIABLE)"
-if [[ "$VERIFIABLE" -eq 1 ]]; then
-  (cd "$ROOT" && cargo concordium build --verifiable --out "$WASM")
+if [[ "${MANDATEGRAPH_SKIP_BUILD:-0}" == "1" && -f "$WASM" && -f "$SCHEMA" ]]; then
+  echo "    using existing wasm and schema"
 else
-  (cd "$ROOT" && cargo concordium build --out "$WASM")
+  if [[ "$VERIFIABLE" -eq 1 ]]; then
+    (cd "$ROOT" && cargo concordium build --verifiable --out "$WASM")
+  else
+    (cd "$ROOT" && cargo concordium build --out "$WASM")
+  fi
+  cargo concordium schema-base64 --module "$WASM" --out "$WORK/schema.b64"
+  base64 -d -i "$WORK/schema.b64" >"$SCHEMA"
 fi
-cargo concordium schema-base64 --module "$WASM" --out "$WORK/schema.b64"
-base64 -d -i "$WORK/schema.b64" >"$SCHEMA"
 
 WASM_SHA256="$(shasum -a 256 "$WASM" | awk '{print $1}')"
 GIT_COMMIT="$(git -C "$REPO" rev-parse HEAD 2>/dev/null || echo unknown)"
 echo "    git=$GIT_COMMIT wasm_sha256=$WASM_SHA256"
 
-EXPIRES="$("$PY" -c 'from datetime import datetime, timedelta, timezone; print((datetime.now(timezone.utc) + timedelta(days=30)).strftime("%Y-%m-%dT%H:%M:%SZ"))')"
+if [[ -f "$WORK/create_root.result" ]]; then
+  EXPIRES="$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1]))["events"][0]["expires"])' "$WORK/create_root.result")"
+else
+  EXPIRES="$("$PY" -c 'from datetime import datetime, timedelta, timezone; print((datetime.now(timezone.utc) + timedelta(days=30)).strftime("%Y-%m-%dT%H:%M:%SZ"))')"
+fi
 VOUCHER_DEADLINE="$("$PY" -c 'from datetime import datetime, timedelta, timezone; print((datetime.now(timezone.utc) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%S.456Z"))')"
 
 cat >"$WORK/init.json" <<EOF
@@ -194,7 +202,7 @@ cat >"$WORK/root.json" <<EOF
   "scope": 3,
   "expires": "$EXPIRES",
   "delegable": true,
-  "evaluator": null,
+  "evaluator": { "None": [] },
   "claim_grace_ms": $GRACE_MS
 }
 EOF
@@ -394,7 +402,7 @@ cat >"$WORK/overspend.json" <<EOF
   "budget": 50000000,
   "expires": "$EXPIRES",
   "delegable": false,
-  "evaluator": null,
+  "evaluator": { "None": [] },
   "claim_grace_ms": 0
 }
 EOF
@@ -412,30 +420,30 @@ cat >"$WORK/bad_evaluator.json" <<EOF
 }
 EOF
 
-echo "==> [7/11] Adversarial checks: reject 50 CCD overspend (-15) & evaluator substitution (-12)"
+echo "==> [7/11] Adversarial checks: reject 50 CCD overspend (-18) & evaluator substitution (-4)"
 if [[ "$EXECUTE" -eq 0 ]]; then
-  expect_reject "50 CCD overspend" "BudgetExceeded|code -15" "$WORK/overspend.txt" \
+  expect_reject "50 CCD overspend" "BudgetExceeded|code -18" "$WORK/overspend.txt" \
     concordium-client contract update "$CONTRACT_NAME" --entrypoint delegate --parameter-json "$WORK/overspend.json" --schema "$SCHEMA" --energy 100000 --sender "$ORCHESTRATOR" --no-confirm "${GRPC[@]}"
-  expect_reject "evaluator substitution" "Unauthorized|code -12" "$WORK/bad_evaluator.txt" \
+  expect_reject "evaluator substitution" "Unauthorized|code -4" "$WORK/bad_evaluator.txt" \
     concordium-client contract update "$CONTRACT_NAME" --entrypoint delegate --parameter-json "$WORK/bad_evaluator.json" --schema "$SCHEMA" --energy 100000 --sender "$ORCHESTRATOR" --no-confirm "${GRPC[@]}"
 else
   run_live "$WORK/overspend.result" contract-update \
     --step reject-overspend --sender "$ORCH_ADDR" --sender-name "$ORCHESTRATOR" \
     --deployment "$WORK/deployment.json" --entrypoint delegate \
     --parameter-file "$WORK/overspend.json" --contract-name "$CONTRACT_NAME" \
-    --indexer "$INDEXER" --expect-ok false --expected-reject-code -15
+    --indexer "$INDEXER" --expect-ok false --expected-reject-code -18
   run_live "$WORK/bad_evaluator.result" contract-update \
     --step reject-evaluator --sender "$ORCH_ADDR" --sender-name "$ORCHESTRATOR" \
     --deployment "$WORK/deployment.json" --entrypoint delegate \
     --parameter-file "$WORK/bad_evaluator.json" --contract-name "$CONTRACT_NAME" \
-    --indexer "$INDEXER" --expect-ok false --expected-reject-code -12
+    --indexer "$INDEXER" --expect-ok false --expected-reject-code -4
 fi
 
 echo "==> [8/11] Execute real repo-audit service, verify deliverable, build finalized 132-byte voucher, redeem & reject replay"
 if [[ "$EXECUTE" -eq 0 ]]; then
   echo "[dry-run] worker executes repo_audit_service on contracts/mandate/src; evaluator independently verifies every SHA-256"
   echo "[dry-run] vouchers_from_snapshot() builds executable 132-byte SettlementVoucher (deadline=$VOUCHER_DEADLINE)"
-  echo "[dry-run] external --voucher-signer-cmd produces AccountSignatures -> worker submits settleWithVoucher -> replay rejected (-21)"
+  echo "[dry-run] external --voucher-signer-cmd produces AccountSignatures -> worker submits settleWithVoucher -> replay rejected (-25)"
 else
   # Produce & independently verify real artifact; build executable voucher from finalized v2 snapshot!
   MANDATEGRAPH_COMMIT="$GIT_COMMIT" PYTHONPATH="$REPO/backend" "$PY" - "$REPO" "$WORK" "$CONTRACT_INDEX" "$CHILD_ID" "$VOUCHER_DEADLINE" "$GRPC_URL" "$INDEXER" <<'PYEOF'
@@ -521,7 +529,7 @@ PYEOF
       --step settle-voucher-replay --sender "$WORK_ADDR" --sender-name "$WORKER" \
       --deployment "$WORK/deployment.json" --entrypoint settleWithVoucher \
       --parameter-file "$WORK/settle_voucher.json" --contract-name "$CONTRACT_NAME" \
-      --indexer "$INDEXER" --expect-ok false --expected-reject-code -21
+      --indexer "$INDEXER" --expect-ok false --expected-reject-code -25
   else
     echo "Warning: direct evaluator settlement is not the voucher proof." >&2
     run_live "$WORK/settle_direct.result" contract-update \
@@ -546,14 +554,14 @@ else
 fi
 if [[ "$GRACE_MS" -gt 0 ]]; then
   if [[ "$EXECUTE" -eq 0 ]]; then
-    expect_reject "premature close inside grace window" "NotClosable|code -23" "$WORK/premature_close.txt" \
+    expect_reject "premature close inside grace window" "NotClosable|code -28" "$WORK/premature_close.txt" \
       concordium-client contract update "$CONTRACT_NAME" --entrypoint close --parameter-json "$WORK/id_child.json" --schema "$SCHEMA" --energy 100000 --sender "$OWNER" --no-confirm "${GRPC[@]}"
   else
     run_live "$WORK/premature_close.result" contract-update \
       --step premature-close --sender "$OWNER_ADDR" --sender-name "$OWNER" \
       --deployment "$WORK/deployment.json" --entrypoint close \
       --parameter-file "$WORK/id_child.json" --contract-name "$CONTRACT_NAME" \
-      --indexer "$INDEXER" --expect-ok false --expected-reject-code -23
+      --indexer "$INDEXER" --expect-ok false --expected-reject-code -28
   fi
 fi
 

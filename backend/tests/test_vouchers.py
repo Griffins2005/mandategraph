@@ -276,6 +276,26 @@ class VoucherAndIndexerTests(unittest.TestCase):
         self.assertEqual(m["available"], 0)
         self.assertEqual(m["evaluator"], "eval")
         self.assertEqual(m["claim_grace_ms"], 5000)
+        closed_child = normalize_mandate(
+            {
+                "id": 2,
+                "parent": 1,
+                "issuer": "orch",
+                "holder": "worker",
+                "scope": 1,
+                "budget": "60000000",
+                "spent": "25000000",
+                "refunded": "0",
+                "allocated": "0",
+                "available": "35000000",
+                "expires": "2027-01-05T19:24:40Z",
+                "delegable": False,
+                "revoked": False,
+                "closed": True,
+            }
+        )
+        self.assertEqual(closed_child["spent"], 25_000_000)
+        self.assertEqual(closed_child["available"], 0)
 
     def test_chain_prefers_grpc_indexer_when_binary_is_present(self):
         fake = {

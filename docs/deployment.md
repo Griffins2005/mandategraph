@@ -12,6 +12,8 @@ Explorer: https://testnet.ccdscan.io/?dcount=1&dentity=contract&dcontractAddress
 
 Current balance, re-read from the node: **0 CCD**. The tree is closed.
 
+This page is the v1 record. The later verifiable v2 deployment is testnet contract `<13269, 0>`, module `bef440e55c7aade446b1e16a884b917b56db36041e4acc115da77f3c0c22d598`, recorded in [execution-validation.md](execution-validation.md). The reject code `-15` in the table below is the v1 overspend code. On v2 the same rejection is `-18`.
+
 ## Transactions
 
 All nine contract transactions below span finalized blocks `51419754` through `51420441` and can be rediscovered and verified dynamically from raw gRPC v2 events with zero hardcoded hashes using `mandate-indexer replay --contract 13175 --from-height 51419754 --to-height 51420441` (`reconciled: true`, `mismatches: []`).
@@ -39,23 +41,32 @@ Mandate 2, the child: budget 60 CCD, spent 25 CCD, scope read, closed and revoke
 
 Do not run `deploy.sh` again. It would fund another root. `refund.sh` is safe to repeat: steps that are already done are skipped.
 
-## Deploying v2 with distinct role accounts
+## v2 instance `<13269, 0>`
 
-When ready to deploy the hardened v2 contract (`contracts/mandate/src`) alongside a fresh instance name (`mandategraph_v2`), use `contracts/mandate/deploy_v2.sh`. It is **dry-run by default**, refuses to overwrite the v1 `mandategraph` name, and requires **four distinct Concordium testnet accounts** (`owner`, `orchestrator`, `worker`, `evaluator`) — scripting the full 11-step proof lifecycle (build, deploy, init, register agents, fund root, delegate, reject 50 CCD overspend, reject unauthorized evaluator substitution, settle / `settleWithVoucher`, revoke & assert premature close blocked inside `claim_grace_ms`, wait & reclaim to `0 CCD`, and reconcile via `verify_v2.sh`):
+`deploy_v2.sh` already ran this proof on testnet. Another `--execute` creates a new contract. The script stays dry-run unless `--execute` is passed, and it refuses to overwrite the v1 name `mandategraph`.
+
+| | |
+| --- | --- |
+| Contract | `<13269, 0>`, name `mandategraph_v2` |
+| Module | `bef440e55c7aade446b1e16a884b917b56db36041e4acc115da77f3c0c22d598` |
+| Init block | `51762740`, hash `771e2e161977e35213fdbb732ad1f8995ec4bbbceb34f34654759c1470a823e6` |
+| Replay | `51762740` through `51763247`, `reconciled: true`, balance `0 CCD` |
+| Roles | owner `3N1BvFQw3cHhVxxe3fgAbA3LZtTRMZhx4WhEJpwJjXyG837Gcg`, orchestrator `3xeGRMBd3JtS7MXJVz3v4SyxN6ax8mwdcDL4w8pZyKqHuHXa5E`, worker `32YbTAHTmUrm2KcVF9NkweZNHufH6NipYGQMwS49BKHWy8XXgs`, evaluator `396JdNWDzNvxkdrxfkGiVqmD2G2CFqRj8du8zAYFVhpLhmeweF` |
+
+The four addresses are distinct. One identity created all of them. Transaction hashes, reject codes, and fees are in [execution-validation.md](execution-validation.md). The same list is `V2_TRANSACTIONS` in `backend/app/deployment.py`.
 
 ```sh
 cd contracts/mandate
-# Safe dry-run: builds v2 Wasm + embedded event schema into .deploy-v2/ and prints planned calls
-./deploy_v2.sh \
-  --owner <owner_account> \
-  --orchestrator <orchestrator_account> \
-  --worker <worker_account> \
-  --evaluator <evaluator_account>
-
-# Pass --execute only when all 4 accounts are imported in concordium-client and funded on testnet
-# Then verify any deployed instance (v1 or v2) over raw gRPC v2:
+./verify_v2.sh 13269
+./verify_v2.sh 13269 51762740 51763247
 ./verify_v2.sh 13175
 ./verify_v2.sh 13175 51419754 51420441
+```
+
+The backend reads `<13175, 0>` unless you point it at the v2 manifest:
+
+```sh
+export MANDATEGRAPH_DEPLOYMENT_FILE="$PWD/contracts/mandate/.deploy-v2/deployment.json"
 ```
 
 ## Run

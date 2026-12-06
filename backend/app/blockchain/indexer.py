@@ -53,6 +53,8 @@ def normalize_mandate(raw: dict) -> dict:
     refunded = int(raw.get("refunded", "0"))
     allocated = int(raw["allocated"])
     available = int(raw.get("available", str(budget - spent - refunded - allocated)))
+    if bool(raw["closed"]):
+        available = 0
     out = {
         "id": int(raw["id"]),
         "parent": None if raw.get("parent") is None else int(raw["parent"]),

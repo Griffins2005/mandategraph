@@ -69,3 +69,23 @@ pub enum ContractError {
     /// The contract log was rejected.
     LogFailed,
 }
+
+#[cfg(test)]
+mod reject_codes {
+    use super::ContractError;
+    use concordium_std::Reject;
+
+    fn code(err: ContractError) -> i32 {
+        Reject::from(err).error_code.get()
+    }
+
+    #[test]
+    fn v2_reject_codes_match_the_live_deployment() {
+        // Concordium assigns -1, -2, ... in enum declaration order.
+        // These are the codes observed on testnet contract <13269, 0>.
+        assert_eq!(code(ContractError::Unauthorized), -4);
+        assert_eq!(code(ContractError::BudgetExceeded), -18);
+        assert_eq!(code(ContractError::DuplicateReceipt), -25);
+        assert_eq!(code(ContractError::NotClosable), -28);
+    }
+}

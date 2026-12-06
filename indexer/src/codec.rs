@@ -228,10 +228,13 @@ pub fn format_timestamp(ts: Timestamp) -> String {
 
 impl MandateV1 {
     pub fn into_view(self, id: u64) -> MandateView {
-        let available = self
-            .budget
-            .saturating_sub(self.spent)
-            .saturating_sub(self.allocated);
+        let available = if self.closed {
+            0
+        } else {
+            self.budget
+                .saturating_sub(self.spent)
+                .saturating_sub(self.allocated)
+        };
         MandateView {
             id,
             parent: self.parent,
@@ -258,11 +261,12 @@ impl MandateV1 {
 
 impl MandateV2 {
     pub fn into_view(self, id: u64) -> MandateView {
-        let available = self
+        let raw = self
             .budget
             .saturating_sub(self.settled)
             .saturating_sub(self.refunded)
             .saturating_sub(self.allocated);
+        let available = if self.closed { 0 } else { raw };
         MandateView {
             id,
             parent: self.parent,
@@ -571,6 +575,7 @@ impl ReplayedState {
                         c.revoked = true;
                     }
                     c.closed = true;
+                    recompute_available(c)?;
                 } else {
                     let r = self.mandates.get_mut(id).unwrap();
                     if is_v1 {
@@ -601,14 +606,19 @@ impl ReplayedState {
 }
 
 fn recompute_available(m: &mut MandateView) -> anyhow::Result<()> {
+    // A closed child keeps its accounting remainder. That remainder is not spendable.
     let budget: u64 = m.budget.parse()?;
     let spent: u64 = m.spent.parse()?;
     let refunded: u64 = m.refunded.parse()?;
     let allocated: u64 = m.allocated.parse()?;
-    let avail = budget
-        .saturating_sub(spent)
-        .saturating_sub(refunded)
-        .saturating_sub(allocated);
+    let avail = if m.closed {
+        0
+    } else {
+        budget
+            .saturating_sub(spent)
+            .saturating_sub(refunded)
+            .saturating_sub(allocated)
+    };
     m.available = avail.to_string();
     Ok(())
 }
@@ -730,7 +740,66 @@ mod tests {
         }
         assert_eq!(state.mandates[&1].spent, "20000000");
         assert_eq!(state.mandates[&1].refunded, "80000000");
+        assert_eq!(state.mandates[&1].available, "0");
         assert_eq!(state.derived_balance(), 0);
+    }
+
+    #[test]
+    fn closed_child_reports_no_spendable_balance() {
+        let owner = addr(1);
+        let holder = addr(2);
+        let worker = addr(4);
+        let eval = addr(3);
+        let events = vec![
+            EventV2::Created {
+                id: 1,
+                parent: None,
+                issuer: owner,
+                holder,
+                evaluator: eval,
+                scope: 3,
+                budget: 100_000_000,
+                expires: Timestamp::from_timestamp_millis(1_800_000_000_000),
+                claim_grace_ms: 15_000,
+                delegable: true,
+            },
+            EventV2::Created {
+                id: 2,
+                parent: Some(1),
+                issuer: holder,
+                holder: worker,
+                evaluator: eval,
+                scope: 1,
+                budget: 60_000_000,
+                expires: Timestamp::from_timestamp_millis(1_800_000_000_000),
+                claim_grace_ms: 15_000,
+                delegable: false,
+            },
+            EventV2::Settled {
+                id: 2,
+                operation: 1,
+                cost: 25_000_000,
+                receipt: [9u8; 32],
+                evidence: [8u8; 32],
+                evaluator: eval,
+                via_voucher: true,
+            },
+            EventV2::Closed {
+                id: 2,
+                released: 35_000_000,
+                refunded_to_owner: false,
+            },
+        ];
+        let mut state = ReplayedState::new(ProtocolVersion::V2);
+        for ev in events {
+            let raw = to_bytes(&ev);
+            let decoded = decode_event(ProtocolVersion::V2, &raw).unwrap();
+            state.apply(&decoded).unwrap();
+        }
+        assert!(state.mandates[&2].closed);
+        assert_eq!(state.mandates[&2].spent, "25000000");
+        assert_eq!(state.mandates[&2].available, "0");
+        assert_eq!(state.mandates[&1].available, "75000000");
     }
 
     #[test]

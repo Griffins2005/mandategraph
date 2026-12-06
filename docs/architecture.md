@@ -15,13 +15,15 @@ Concordium Wasm Contract (contracts/mandate, v2)
   - Embedded event = "Event" schema + isAgent / isReceiptUsed / getTotals views
         │
         ├── Verified by:
-        │     - contracts/mandate/tests/invariants.rs (22 Wasm invariant/exploit/NRG/voucher tests)
+        │     - contracts/mandate/tests/invariants.rs (23 Wasm invariant/exploit/NRG/voucher tests)
         │     - contracts/mandate/tests/stateful_fuzz.rs (160-trace differential Wasm fuzzer)
         │     - audit/model_check.py (448,401-state bounded exhaustive BFS + liveness proofs)
         │     - audit/mutate_contract.py (8/8 Wasm security mutants killed)
         │     - .github/workflows/ci.yml
         │
-        └── Deployed v1 Testnet Snapshot: contract 13175,0 (closed, 0 CCD)
+        └── Deployed testnet instances
+              v1 contract 13175,0 (closed, 0 CCD, one account)
+              v2 contract 13269,0 (closed, 0 CCD, four accounts, verifiable module)
                 │
                 ├── Raw gRPC v2 Event Indexer & Verifier (indexer/)
                 │     - Direct TLS gRPC v2 via concordium-rust-sdk (no concordium-client)
@@ -54,4 +56,4 @@ Concordium Wasm Contract (contracts/mandate, v2)
 
 ## Deployed testnet note
 
-Contract `13175,0` on Concordium testnet (`docs/deployment.md`) is the closed v1 deployment where one account (`3N1BvFQw3cHhVxxe3fgAbA3LZtTRMZhx4WhEJpwJjXyG837Gcg`) acted as owner, evaluator, and holder. It holds `0 CCD`.
+Contract `13175,0` on Concordium testnet (`docs/deployment.md`) is the closed v1 deployment where one account (`3N1BvFQw3cHhVxxe3fgAbA3LZtTRMZhx4WhEJpwJjXyG837Gcg`) acted as owner, evaluator, and holder. It holds `0 CCD`. Contract `<13269, 0>` is the later verifiable v2 deployment, also closed at `0 CCD`, with a separate orchestrator, worker, and evaluator. The backend still loads `<13175, 0>` unless `MANDATEGRAPH_DEPLOYMENT_FILE` points at a v2 manifest. The two instances are not interchangeable.
