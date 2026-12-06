@@ -26,6 +26,7 @@ from app.blockchain.journal import (
     STATUS_SUBMITTED_UNKNOWN,
     STATUS_SUBMITTING,
     ExecutionJournal,
+    IntentConflictError,
     UncertainExecutionError,
 )
 from app.blockchain.transactions import voucher_plan, vouchers_from_snapshot
@@ -118,7 +119,38 @@ class DeploymentConfigTests(unittest.TestCase):
             {"version": "v2", "module": "c" * 64, "totals": {"network_id": 2}},
             v2_cfg,
         )
+        with self.assertRaises(DeploymentMismatchError):
+            verify_snapshot_matches_deployment({"version": "v2", "totals": {"network_id": 2}}, v2_cfg)
+        with self.assertRaises(DeploymentMismatchError):
+            verify_snapshot_matches_deployment({"version": "v2", "module": "c" * 64}, v2_cfg)
+        with self.assertRaises(DeploymentMismatchError):
+            verify_snapshot_matches_deployment(
+                {
+                    "version": "v2",
+                    "module": "c" * 64,
+                    "totals": {"network_id": 2},
+                    "contract": {"index": 13175, "subindex": 0},
+                },
+                v2_cfg,
+                require_complete=True,
+            )
         self.assertEqual(load_deployment(env={}).contract_index, V1_DEPLOYMENT.contract_index)
+
+
+def _deployment(schema: Path, *, contract_index: int = 15000) -> DeploymentConfig:
+    return DeploymentConfig(
+        network="testnet",
+        network_id=2,
+        endpoint="https://grpc.testnet.concordium.com:20000",
+        contract_index=contract_index,
+        contract_subindex=0,
+        contract_name="mandategraph_v2",
+        protocol_version="v2",
+        module_ref="ab" * 32,
+        schema_path=schema,
+        deployment_block_height=52_000_000,
+        deployment_block_hash="cd" * 32,
+    )
 
 
 class CorrespondenceAndRecoveryTests(unittest.TestCase):
@@ -142,6 +174,7 @@ class CorrespondenceAndRecoveryTests(unittest.TestCase):
             reject_code=None,
             transfers=[{"from": {"index": 15000, "subindex": 0}, "to": WORKER, "amount_micro_ccd": "25000000"}],
             events=[{"kind": "settled", "id": 7, "cost": "25000000"}],
+            effect="contract_update",
         )
         base.update(overrides)
         return FinalityReceipt(**base)
@@ -156,8 +189,10 @@ class CorrespondenceAndRecoveryTests(unittest.TestCase):
             parameter_hex="deadbeef",
             expect_ok=True,
             expected_event_kind="settled",
+            expected_event_fields={"cost": "25000000"},
             expected_transfer_to=WORKER,
             expected_transfer_amount=25_000_000,
+            expected_effect="contract_update",
         )
         verify_correspondence(self._valid_receipt(), intended)
         # Canonical 29-byte Concordium alias of WORKER is accepted as the same sender & recipient.
@@ -179,6 +214,8 @@ class CorrespondenceAndRecoveryTests(unittest.TestCase):
             ("ok", False),
             ("events", [{"kind": "revoked"}]),
             ("transfers", [{"from": {"index": 15000, "subindex": 0}, "to": ORCH, "amount_micro_ccd": "25000000"}]),
+            ("amount_micro_ccd", None),
+            ("effect", "module_deployed"),
         ]:
             with self.assertRaises(CorrespondenceError, msg=f"expected mismatch for {field}"):
                 verify_correspondence(self._valid_receipt(**{field: bad_val}), intended)
@@ -206,7 +243,9 @@ class CorrespondenceAndRecoveryTests(unittest.TestCase):
                 amount_micro_ccd=100_000_000,
                 expect_ok=True,
                 expected_event_kind="created",
+                module_ref="ab" * 32,
             )
+            deployment = _deployment(schema)
             submit_count = {"n": 0}
 
             def runner(_cmd):
@@ -227,6 +266,7 @@ class CorrespondenceAndRecoveryTests(unittest.TestCase):
                     verifier=pending_verifier,
                     intended=intended,
                     journal=journal,
+                    deployment=deployment,
                     run_id="run-1",
                     step_id="create_root",
                 )
@@ -253,6 +293,7 @@ class CorrespondenceAndRecoveryTests(unittest.TestCase):
                 energy=1500,
                 reject_code=None,
                 events=[{"kind": "created", "id": 11}],
+                effect="contract_update",
             )
             res = execute_call(
                 call,
@@ -263,6 +304,7 @@ class CorrespondenceAndRecoveryTests(unittest.TestCase):
                 verifier=lambda _tx: finalized,
                 intended=intended,
                 journal=journal,
+                deployment=deployment,
                 run_id="run-1",
                 step_id="create_root",
             )
@@ -282,11 +324,37 @@ class CorrespondenceAndRecoveryTests(unittest.TestCase):
                 verifier=lambda _t: self.fail("must not re-verify finalized step"),
                 intended=intended,
                 journal=journal,
+                deployment=deployment,
                 run_id="run-1",
                 step_id="create_root",
             )
             self.assertTrue(res2["recovered"])
             self.assertEqual(res2["mandate_id"], 11)
+
+            larger = dict(call)
+            larger["amount"] = 1_000_000_000
+            with self.assertRaises(IntentConflictError):
+                execute_call(
+                    larger,
+                    contract_name="mandategraph_v2",
+                    schema_path=schema,
+                    execute=True,
+                    runner=lambda _c: self.fail("must not submit a different amount"),
+                    verifier=lambda _t: self.fail("must not accept a different amount"),
+                    intended=IntendedTransaction(
+                        contract_index=15000,
+                        contract_subindex=0,
+                        entrypoint="createRoot",
+                        sender=OWNER,
+                        amount_micro_ccd=1_000_000_000,
+                        module_ref="ab" * 32,
+                    ),
+                    journal=journal,
+                    deployment=deployment,
+                    run_id="run-1",
+                    step_id="create_root",
+                )
+            self.assertEqual(submit_count["n"], 1)
 
     def test_crash_mid_submission_before_tx_hash_halts_explicitly(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -303,7 +371,16 @@ class CorrespondenceAndRecoveryTests(unittest.TestCase):
                 "reason": "authorized",
                 "submitted": False,
             }
-            # Simulate crash right after begin_submit before tx_hash was returned.
+            intended = IntendedTransaction(
+                contract_index=15000,
+                contract_subindex=0,
+                entrypoint="settleWithVoucher",
+                sender=WORKER,
+                amount_micro_ccd=0,
+                module_ref="ab" * 32,
+            )
+            deployment = _deployment(schema)
+            # Simulate crash right after the submission claim, before a tx hash was returned.
             with self.assertRaises(UncertainExecutionError):
                 execute_call(
                     call,
@@ -312,6 +389,8 @@ class CorrespondenceAndRecoveryTests(unittest.TestCase):
                     execute=True,
                     runner=lambda _c: "connection reset by peer",
                     journal=journal,
+                    deployment=deployment,
+                    intended=intended,
                     run_id="run-crash",
                     step_id="voucher_redeem",
                 )
@@ -325,6 +404,8 @@ class CorrespondenceAndRecoveryTests(unittest.TestCase):
                     execute=True,
                     runner=lambda _c: self.fail("must NEVER resubmit uncertain tx"),
                     journal=journal,
+                    deployment=deployment,
+                    intended=intended,
                     run_id="run-crash",
                     step_id="voucher_redeem",
                 )

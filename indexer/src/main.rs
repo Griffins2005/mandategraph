@@ -12,7 +12,7 @@ mod codec;
 
 use anyhow::{bail, Context, Result};
 use codec::{decode_event, DecodedEvent, MandateV1, MandateV2, MandateView, ProtocolVersion, ReplayedState, TotalsV2};
-use concordium_contracts_common::{from_bytes, to_bytes, Amount};
+use concordium_contracts_common::{from_bytes, schema::VersionedModuleSchema, to_bytes, Amount};
 use concordium_rust_sdk::{
     types::{
         hashes::{BlockHash, TransactionHash},
@@ -126,6 +126,10 @@ struct LocateOutput {
     amount_micro_ccd: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     parameter_hex: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    effect: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    module_ref: Option<String>,
     ok: bool,
     cost_micro_ccd: String,
     energy: u64,
@@ -548,6 +552,8 @@ async fn cmd_locate(
                 entrypoint: None,
                 amount_micro_ccd: None,
                 parameter_hex: None,
+                effect: None,
+                module_ref: None,
                 ok: false,
                 cost_micro_ccd: "0".to_string(),
                 energy: 0,
@@ -568,6 +574,8 @@ async fn cmd_locate(
                 entrypoint: None,
                 amount_micro_ccd: None,
                 parameter_hex: None,
+                effect: None,
+                module_ref: None,
                 ok: false,
                 cost_micro_ccd: "0".to_string(),
                 energy: 0,
@@ -593,16 +601,27 @@ async fn cmd_locate(
     let mut entrypoint = None;
     let mut amount_micro_ccd = None;
     let mut parameter_hex = None;
+    let mut effect = None;
+    let mut module_ref = None;
 
     if let Some(effects) = at.effects.as_known() {
         match effects {
+            AccountTransactionEffects::ModuleDeployed { module_ref: deployed } => {
+                effect = Some("module_deployed".to_string());
+                module_ref = Some(deployed.to_string());
+            }
             AccountTransactionEffects::ContractInitialized { data } => {
+                effect = Some("contract_initialized".to_string());
+                module_ref = Some(data.origin_ref.to_string());
                 contract = Some(ContractRef {
                     index: data.address.index,
                     subindex: data.address.subindex,
                 });
                 entrypoint = Some("init".to_string());
                 amount_micro_ccd = Some(data.amount.micro_ccd().to_string());
+                if let Some(parameter) = &data.parameter {
+                    parameter_hex = Some(hex::encode(parameter.as_ref()));
+                }
                 for raw in &data.events {
                     if let Ok(ev) = decode_event(version, raw.as_ref()) {
                         events.push(ev);
@@ -610,6 +629,7 @@ async fn cmd_locate(
                 }
             }
             AccountTransactionEffects::ContractUpdateIssued { effects } => {
+                effect = Some("contract_update".to_string());
                 for item in effects {
                     match item {
                         Upward::Known(ContractTraceElement::Updated { data }) => {
@@ -646,6 +666,7 @@ async fn cmd_locate(
                 }
             }
             AccountTransactionEffects::None { reject_reason, .. } => {
+                effect = Some("rejected".to_string());
                 ok = false;
                 if let Upward::Known(RejectReason::RejectedReceive {
                     reject_reason: code,
@@ -679,6 +700,8 @@ async fn cmd_locate(
         entrypoint,
         amount_micro_ccd,
         parameter_hex,
+        effect,
+        module_ref,
         ok,
         cost_micro_ccd: at.cost.micro_ccd().to_string(),
         energy: summary.energy_cost.energy,
@@ -686,6 +709,34 @@ async fn cmd_locate(
         transfers,
         events,
     })
+}
+
+fn encode_parameter(args: &[String]) -> Result<()> {
+    let schema_path = flag_value(args, "--schema").context("--schema is required")?;
+    let contract_name = flag_value(args, "--contract-name").context("--contract-name is required")?;
+    let parameter_file = flag_value(args, "--parameter-file").context("--parameter-file is required")?;
+    let init = args.iter().any(|arg| arg == "--init");
+    let bytes = std::fs::read(&schema_path).with_context(|| format!("read schema {schema_path}"))?;
+    let schema: VersionedModuleSchema = from_bytes(&bytes).context("parse module schema")?;
+    let json: serde_json::Value = serde_json::from_reader(
+        std::fs::File::open(&parameter_file).with_context(|| format!("read parameter {parameter_file}"))?,
+    )?;
+    let ty = if init {
+        schema
+            .get_init_param_schema(&contract_name)
+            .context("init parameter schema")?
+    } else {
+        let entrypoint = flag_value(args, "--entrypoint").context("--entrypoint is required")?;
+        schema
+            .get_receive_param_schema(&contract_name, &entrypoint)
+            .context("receive parameter schema")?
+    };
+    let raw = ty.serial_value(&json).context("parameter does not match schema")?;
+    println!(
+        "{}",
+        serde_json::json!({ "parameter_hex": hex::encode(raw) })
+    );
+    Ok(())
 }
 
 fn flag_value(args: &[String], name: &str) -> Option<String> {
@@ -698,6 +749,9 @@ fn flag_value(args: &[String], name: &str) -> Option<String> {
 async fn main() -> Result<()> {
     let args: Vec<String> = env::args().skip(1).collect();
     let cmd = args.first().map(String::as_str).unwrap_or("help");
+    if cmd == "encode" {
+        return encode_parameter(&args);
+    }
     let endpoint = flag_value(&args, "--endpoint").unwrap_or_else(|| DEFAULT_ENDPOINT.to_string());
     let index: u64 = flag_value(&args, "--contract")
         .unwrap_or_else(|| "13175".to_string())
@@ -746,7 +800,8 @@ async fn main() -> Result<()> {
                 "Usage:\n  \
                  mandate-indexer snapshot [--contract 13175] [--subindex 0] [--endpoint URL]\n  \
                  mandate-indexer replay   --contract 13175 --from-height H1 --to-height H2 [--endpoint URL]\n  \
-                 mandate-indexer locate   --tx HASH [--version v1|v2] [--endpoint URL]"
+                 mandate-indexer locate   --tx HASH [--version v1|v2] [--endpoint URL]\n  \
+                 mandate-indexer encode   --schema SCHEMA --contract-name NAME (--entrypoint NAME | --init) --parameter-file FILE"
             );
             std::process::exit(2);
         }

@@ -49,6 +49,8 @@ class FinalityReceipt:
     amount_micro_ccd: int | None = None
     parameter_hex: str | None = None
     transfers: list[dict] = field(default_factory=list)
+    effect: str | None = None
+    module_ref: str | None = None
 
 
 @dataclass(frozen=True)
@@ -62,8 +64,15 @@ class IntendedTransaction:
     expect_ok: bool = True
     expected_reject_code: int | None = None
     expected_event_kind: str | None = None
+    expected_event_fields: dict | None = None
     expected_transfer_to: str | None = None
     expected_transfer_amount: int | None = None
+    network: str = "testnet"
+    network_id: int = 2
+    protocol_version: str = "v2"
+    module_ref: str = ""
+    expected_effect: str | None = None
+    expected_module_ref: str | None = None
 
 
 def returned_id(text: str) -> int | None:
@@ -113,10 +122,16 @@ def verify_finality(
         raise TransactionPendingError(
             f"transaction {tx_hash} has status {status!r} and is not yet finalized"
         )
+    requested = tx_hash.strip().lower()
+    returned = str(data.get("hash", "")).lower()
+    if returned != requested:
+        raise CorrespondenceError(
+            f"node returned transaction {returned or '<missing>'} for requested transaction {requested}"
+        )
     contract = data.get("contract") or {}
     amount_raw = data.get("amount_micro_ccd")
     return FinalityReceipt(
-        tx_hash=data["hash"],
+        tx_hash=returned,
         finalized=True,
         status=status,
         block_hash=str(data.get("block_hash") or ""),
@@ -134,18 +149,30 @@ def verify_finality(
         reject_code=data.get("reject_code"),
         transfers=list(data.get("transfers", [])),
         events=list(data.get("events", [])),
+        effect=data.get("effect"),
+        module_ref=data.get("module_ref"),
     )
+
+
+def _field_matches(actual: object, expected: object) -> bool:
+    if actual == expected:
+        return True
+    return str(actual) == str(expected)
 
 
 def verify_correspondence(receipt: FinalityReceipt, intended: IntendedTransaction) -> None:
     """Assert that a finalized transaction matches the exact intended contract operation."""
     if not receipt.finalized or receipt.status != "finalized":
         raise CorrespondenceError(f"transaction {receipt.tx_hash} is not finalized (status={receipt.status!r})")
+    if receipt.contract_index is None or receipt.contract_subindex is None:
+        raise CorrespondenceError(f"transaction {receipt.tx_hash} is missing its contract address")
     if receipt.contract_index != intended.contract_index or receipt.contract_subindex != intended.contract_subindex:
         raise CorrespondenceError(
             f"contract mismatch: expected <{intended.contract_index},{intended.contract_subindex}>, "
             f"got <{receipt.contract_index},{receipt.contract_subindex}>"
         )
+    if not receipt.entrypoint:
+        raise CorrespondenceError(f"transaction {receipt.tx_hash} is missing its entrypoint")
     if receipt.entrypoint != intended.entrypoint:
         raise CorrespondenceError(
             f"entrypoint mismatch: expected {intended.entrypoint!r}, got {receipt.entrypoint!r}"
@@ -166,19 +193,44 @@ def verify_correspondence(receipt: FinalityReceipt, intended: IntendedTransactio
             raise CorrespondenceError(
                 f"reject_code mismatch: expected {intended.expected_reject_code}, got {receipt.reject_code}"
             )
-    if receipt.ok and receipt.amount_micro_ccd is not None and receipt.amount_micro_ccd != intended.amount_micro_ccd:
+    if intended.expect_ok and receipt.amount_micro_ccd is None:
+        raise CorrespondenceError(f"transaction {receipt.tx_hash} is missing its attached amount")
+    if receipt.amount_micro_ccd is not None and int(receipt.amount_micro_ccd) != intended.amount_micro_ccd:
         raise CorrespondenceError(
             f"amount mismatch: expected {intended.amount_micro_ccd} microCCD, got {receipt.amount_micro_ccd}"
         )
     if intended.parameter_hex is not None:
-        if (receipt.parameter_hex or "").lower() != intended.parameter_hex.lower():
+        if not receipt.parameter_hex:
+            raise CorrespondenceError(f"transaction {receipt.tx_hash} is missing serialized parameter bytes")
+        if receipt.parameter_hex.lower() != intended.parameter_hex.lower():
             raise CorrespondenceError(
                 f"parameter bytes mismatch: expected {intended.parameter_hex!r}, got {receipt.parameter_hex!r}"
+            )
+    if intended.expected_effect is not None and receipt.effect != intended.expected_effect:
+        raise CorrespondenceError(
+            f"effect mismatch: expected {intended.expected_effect!r}, got {receipt.effect!r}"
+        )
+    if intended.expected_module_ref is not None:
+        if (receipt.module_ref or "").lower() != intended.expected_module_ref.lower():
+            raise CorrespondenceError(
+                f"module mismatch: expected {intended.expected_module_ref}, got {receipt.module_ref}"
             )
     if intended.expected_event_kind is not None:
         if not any(ev.get("kind") == intended.expected_event_kind for ev in receipt.events):
             raise CorrespondenceError(
                 f"expected event kind {intended.expected_event_kind!r} not found in finalized events: {receipt.events}"
+            )
+    if intended.expected_event_fields:
+        matched = False
+        for ev in receipt.events:
+            if intended.expected_event_kind is not None and ev.get("kind") != intended.expected_event_kind:
+                continue
+            if all(_field_matches(ev.get(key), value) for key, value in intended.expected_event_fields.items()):
+                matched = True
+                break
+        if not matched:
+            raise CorrespondenceError(
+                f"expected event fields {intended.expected_event_fields!r} not found in {receipt.events}"
             )
     if intended.expected_transfer_to is not None:
         matched = False

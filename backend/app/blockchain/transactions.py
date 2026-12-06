@@ -13,6 +13,7 @@ from app.agents.roles import ANALYST, DATA, EVALUATOR, OWNER, RESEARCH
 from app.blockchain.vouchers import NETWORK_TESTNET, SettlementVoucher, iso_to_millis
 from app.evidence.artifacts import digest
 from app.evidence.verification import matches
+from app.parameters import parse_time
 from app.preview import preview_delegate, preview_register, preview_root, preview_settlement
 
 MICRO = 1_000_000
@@ -278,6 +279,25 @@ def signable_plan(
     return calls
 
 
+def _revocation_blocks(mandate: dict, by_id: dict[int, dict], deadline_ms: int) -> bool:
+    """Fail closed when this mandate or an ancestor is revoked past its grace window."""
+    current: dict | None = mandate
+    seen: set[int] = set()
+    while current is not None:
+        mid = int(current["id"])
+        if mid in seen:
+            return True
+        seen.add(mid)
+        if current.get("revoked"):
+            revoked_at = current.get("revoked_at")
+            grace = int(current.get("claim_grace_ms") or 0)
+            if revoked_at is None or deadline_ms > int(revoked_at) + grace:
+                return True
+        parent = current.get("parent")
+        current = None if parent is None else by_id.get(int(parent))
+    return False
+
+
 def vouchers_from_snapshot(
     snapshot,
     claims: list[dict],
@@ -304,19 +324,31 @@ def vouchers_from_snapshot(
     block = str(getattr(snapshot, "block", "") or "")
     if len(block) != 64 or any(c not in "0123456789abcdefABCDEF" for c in block):
         raise ValueError("executable vouchers require a 64-hex finalized snapshot block hash")
+    module = str(getattr(snapshot, "module", "") or "")
+    if len(module) != 64 or any(c not in "0123456789abcdefABCDEF" for c in module):
+        raise ValueError("executable vouchers require the snapshot module reference")
 
-    idx = getattr(snapshot, "contract_index", None) if contract_index is None else contract_index
-    if idx is None or idx <= 0:
-        raise ValueError("executable vouchers require a deployed v2 contract_index > 0")
+    snap_index = getattr(snapshot, "contract_index", None)
+    snap_sub = getattr(snapshot, "contract_subindex", None)
+    if snap_index is None or snap_sub is None or int(snap_index) <= 0:
+        raise ValueError("executable vouchers require the snapshot contract address")
+    if contract_index is not None and int(contract_index) != int(snap_index):
+        raise ValueError(
+            f"refusing to override snapshot contract {snap_index} with explicit contract_index {contract_index}"
+        )
+    if int(contract_subindex) != int(snap_sub):
+        raise ValueError(
+            f"refusing to override snapshot subindex {snap_sub} with explicit contract_subindex {contract_subindex}"
+        )
+    idx = int(snap_index)
 
     totals = getattr(snapshot, "totals", None)
-    if isinstance(totals, dict) and "network_id" in totals:
-        onchain_net = int(totals["network_id"])
-        if network_id is not None and network_id != onchain_net:
-            raise ValueError(f"network_id mismatch: caller passed {network_id}, on-chain totals report {onchain_net}")
-        resolved_net = onchain_net
-    else:
-        resolved_net = NETWORK_TESTNET if network_id is None else network_id
+    if not isinstance(totals, dict) or "network_id" not in totals:
+        raise ValueError("executable vouchers require on-chain network_id")
+    onchain_net = int(totals["network_id"])
+    if network_id is not None and network_id != onchain_net:
+        raise ValueError(f"network_id mismatch: caller passed {network_id}, on-chain totals report {onchain_net}")
+    resolved_net = onchain_net
 
     by_id = {int(m["id"]): m for m in snapshot.mandates}
     deadline_ms = iso_to_millis(claim_deadline)
@@ -328,6 +360,13 @@ def vouchers_from_snapshot(
             raise ValueError(f"mandate {mid} not found in finalized snapshot")
         if mandate.get("closed"):
             raise ValueError(f"mandate {mid} is already closed")
+        if _revocation_blocks(mandate, by_id, deadline_ms):
+            raise ValueError(f"mandate {mid} is revoked and outside its claim grace window")
+        expires = parse_time(str(mandate.get("expires") or ""))
+        if expires is None or deadline_ms > int(expires.timestamp() * 1000):
+            raise ValueError(f"claim deadline is after mandate {mid} expiry or expiry is missing")
+        if not mandate.get("holder"):
+            raise ValueError(f"mandate {mid} is missing its holder")
         op = int(claim["operation"])
         if op == 0 or (op & int(mandate["scope"])) != op:
             raise ValueError(f"operation {op} outside mandate {mid} scope {mandate['scope']}")
@@ -348,15 +387,16 @@ def vouchers_from_snapshot(
             evidence=bytes.fromhex(claim["evidence_hex"]),
             claim_deadline_ms=deadline_ms,
         )
-        out.append(
-            voucher.signing_request(
-                evaluator=str(evaluator),
-                submitter=str(mandate["holder"]),
-                preview_only=False,
-                target_contract_version="v2",
-                snapshot_block=block,
-            )
+        request = voucher.signing_request(
+            evaluator=str(evaluator),
+            submitter=str(mandate["holder"]),
+            preview_only=False,
+            target_contract_version="v2",
+            snapshot_block=block,
         )
+        request["module_ref"] = module.lower()
+        request["network_id"] = resolved_net
+        out.append(request)
     return out
 
 

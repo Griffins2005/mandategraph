@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
@@ -104,6 +105,49 @@ def fetch_snapshot(
         "totals": raw.get("totals"),
         "source": "grpc-v2-indexer",
     }
+
+
+def encode_contract_parameter(
+    *,
+    schema: Path,
+    contract_name: str,
+    parameter: object,
+    entrypoint: str | None = None,
+    init: bool = False,
+    binary: Path | None = None,
+) -> str:
+    """Serialize a contract parameter with the embedded Concordium module schema.
+
+    Returns the exact hex bytes the node will store. This is the parameter
+    identity used for live correspondence, not the JSON text.
+    """
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as handle:
+        json.dump(parameter, handle)
+        handle.write("\n")
+        parameter_path = handle.name
+    try:
+        args = [
+            "encode",
+            "--schema",
+            str(schema),
+            "--contract-name",
+            contract_name,
+            "--parameter-file",
+            parameter_path,
+        ]
+        if init:
+            args.append("--init")
+        else:
+            if not entrypoint:
+                raise ValueError("entrypoint is required to encode a receive parameter")
+            args.extend(["--entrypoint", entrypoint])
+        data = _run_json(args, binary=binary, timeout=30)
+    finally:
+        Path(parameter_path).unlink(missing_ok=True)
+    encoded = str(data.get("parameter_hex") or "")
+    if not encoded or any(ch not in "0123456789abcdef" for ch in encoded.lower()):
+        raise ValueError("schema encoder did not return parameter bytes")
+    return encoded.lower()
 
 
 def fetch_replay(

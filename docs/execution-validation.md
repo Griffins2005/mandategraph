@@ -55,8 +55,8 @@ Measured directly in Concordium's Wasm smart-contract testing VM (`contracts/man
 ### Technical Liveness vs. Economic Liveness for `MAX_OPEN_DESCENDANTS_PER_ROOT = 128`
 
 - **Technical liveness:** Guaranteed. Every open tree drains in at most `129` `close` transactions (`128 * 1,435 + 1,489 = 185,169 NRG` total).
-- **Attacker vs. Defender asymmetry:** To create `128` griefing descendants, the malicious orchestrator must pay `128 * 1,643 = 210,304 NRG` (`~1,787 CCD` at the observed testnet rate), which is **`1.136x` MORE** than the owner's `185,169 NRG` (`~1,574 CCD`) reclamation cost. Thus, the attack is strictly net-negative for a rational attacker on fee cost alone.
-- **Residual economic-liveness boundary:** If an irrational/spiteful attacker is willing to burn `~1,787 CCD` in fees to trap a small `100 CCD` root, individual `close` fees (`~12.20 CCD` per child at the observed testnet exchange rate) still exceed the recoverable refund once more than ~8 unclosed children exist. Adding a batch-close entrypoint or child-creation security deposit is **not** introduced prematurely; it should be evaluated only after live v2 mainnet/testnet fee telemetry establishes actual operational budgets vs. NRG pricing.
+- **Fee comparison, not incentive compatibility:** At the historical testnet rate used above, creating `128` descendants costs `128 * 1,643 = 210,304 NRG` (`~1,787 CCD`) and closing that same shape costs `185,169 NRG` (`~1,574 CCD`). The attacker pays about `1.14` times the defender's modeled transaction fees in this one execution shape. That is not a proof that the attack is irrational. An attacker can value disruption, delay, or external compensation differently from the fee paid in CCD, and these local Wasm figures are not a demonstrated worst-case closure cost for every permitted tree.
+- **What remains unproven:** local Wasm energy, total live transaction energy, the fee actually charged, worst-case reclamation cost, and the attacker's economic benefit are different quantities. No contract change is justified by the fee ratio alone.
 
 ---
 
@@ -92,3 +92,26 @@ Measured directly in Concordium's Wasm smart-contract testing VM (`contracts/man
    ```sh
    export MANDATEGRAPH_DEPLOYMENT_FILE="$PWD/contracts/mandate/.deploy-v2/deployment.json"
    ```
+
+---
+
+## 5. Execution-boundary guarantees (local experiments)
+
+These experiments run against the journal and executor. They do not submit testnet transactions.
+
+| Experiment | Result |
+| :--- | :--- |
+| Two processes both observe a missing idempotency key, then call `execute_call` | One submission. The other receives the finalized receipt or `UncertainExecutionError`. |
+| Same key, different amount, sender, contract, or entrypoint | `IntentConflictError`. The finalized receipt is not returned. |
+| Crash after the claim and before a transaction hash | Status stays `SUBMITTING`. Restart does not submit again. |
+| Crash after the hash is stored | Restart resolves that hash. It does not broadcast a second transaction. |
+| Stale claim token, or a second hash for a finalized row | `StaleJournalError`. Finalized rows are not rewritten. |
+| Explicit `contract_index` different from the snapshot | `vouchers_from_snapshot` rejects it. |
+| v2 snapshot missing module, network id, or contract address | Verification fails closed. |
+| Worker artifact pinned to a git commit, then the worktree is edited | The evaluator still accepts the original artifact and rejects a substituted file hash. |
+
+Live `execute=True` now requires a deployment manifest, a complete `IntendedTransaction`, and the journal. Dry runs stay non-executable. `deploy_v2.sh --execute` calls `app.blockchain.live_exec` for module deploy, init, and every contract update. `concordium-client` still signs and broadcasts in one process, so a crash after the node accepts a transaction and before this process stores the hash cannot be retried safely. That window stays `SUBMITTING` until an operator reconciles it from chain evidence.
+
+The parameter digest for a live update is the schema-serialized parameter from `mandate-indexer encode`, not the JSON text. Module deployment records the Wasm artifact hash as the intent and the chain module reference from the finalized `module_deployed` effect.
+
+**Still blocked:** this machine's Concordium client has one testnet account, `owner` (`3N1BvFQw3cHhVxxe3fgAbA3LZtTRMZhx4WhEJpwJjXyG837Gcg`). Live v2 still needs three more distinct funded accounts (`orchestrator`, `worker`, `evaluator`), an external evaluator signer, and explicit authorization. No testnet transaction was submitted for these experiments. CIS-8004 identity binding is not part of this execution-boundary fix.

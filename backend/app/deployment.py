@@ -170,21 +170,52 @@ def load_deployment(
     return DeploymentConfig.from_dict(data, allow_mainnet=allow_mainnet)
 
 
-def verify_snapshot_matches_deployment(snapshot_data: dict, deployment: DeploymentConfig) -> None:
-    """Reject any mismatch between live on-chain instance metadata and the authoritative deployment config."""
+def verify_snapshot_matches_deployment(
+    snapshot_data: dict,
+    deployment: DeploymentConfig,
+    *,
+    require_complete: bool = False,
+) -> None:
+    """Reject any mismatch between live on-chain instance metadata and the authoritative deployment config.
+
+    A v2 snapshot that omits its module reference or on-chain network id is a
+    failed verification. `require_complete` also demands the contract address
+    and the finalized block hash, which executable voucher construction needs.
+    """
     actual_version = snapshot_data.get("version")
     if actual_version != deployment.protocol_version:
         raise DeploymentMismatchError(
             f"protocol version mismatch: deployment expects {deployment.protocol_version!r}, on-chain reports {actual_version!r}"
         )
     actual_module = (snapshot_data.get("module") or "").lower()
+    if deployment.protocol_version == "v2" and not actual_module:
+        raise DeploymentMismatchError("v2 snapshot is missing the module reference")
     if actual_module and actual_module != deployment.module_ref.lower():
         raise DeploymentMismatchError(
             f"module reference mismatch: deployment expects {deployment.module_ref}, on-chain reports {actual_module}"
         )
     totals = snapshot_data.get("totals")
+    if deployment.protocol_version == "v2" and (not isinstance(totals, dict) or "network_id" not in totals):
+        raise DeploymentMismatchError("v2 snapshot is missing on-chain network_id")
     if isinstance(totals, dict) and "network_id" in totals:
         if int(totals["network_id"]) != deployment.network_id:
             raise DeploymentMismatchError(
                 f"network_id mismatch: deployment expects {deployment.network_id}, on-chain getTotals reports {totals['network_id']}"
             )
+    contract = snapshot_data.get("contract") if isinstance(snapshot_data.get("contract"), dict) else {}
+    has_address = "index" in contract or "contract_index" in snapshot_data
+    if require_complete or has_address:
+        index = contract.get("index", snapshot_data.get("contract_index"))
+        subindex = contract.get("subindex", snapshot_data.get("contract_subindex"))
+        if index is None or subindex is None:
+            if require_complete or deployment.protocol_version == "v2":
+                raise DeploymentMismatchError("snapshot is missing the contract address")
+        elif int(index) != deployment.contract_index or int(subindex) != deployment.contract_subindex:
+            raise DeploymentMismatchError(
+                f"contract mismatch: deployment expects <{deployment.contract_index},{deployment.contract_subindex}>, "
+                f"snapshot reports <{index},{subindex}>"
+            )
+    if require_complete:
+        block = str(snapshot_data.get("block") or "")
+        if len(block) != 64 or any(ch not in "0123456789abcdef" for ch in block.lower()):
+            raise DeploymentMismatchError("snapshot is missing a 64-hex finalized block hash")

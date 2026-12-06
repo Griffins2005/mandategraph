@@ -120,6 +120,8 @@ class VoucherAndIndexerTests(unittest.TestCase):
             block="bb" * 32,
             version="v2",
             source="grpc-v2-indexer",
+            contract_index=14001,
+            totals={"network_id": 2},
             mandates=[
                 {
                     "id": 7,

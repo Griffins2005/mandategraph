@@ -5,8 +5,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.blockchain.executor import build_cli_command, execute_call
-from app.blockchain.finality import FinalityReceipt, extract_tx_hash
+from app.blockchain.executor import LiveExecutionGuardError, build_cli_command, execute_call
+from app.blockchain.finality import FinalityReceipt, IntendedTransaction, extract_tx_hash
+from app.blockchain.journal import ExecutionJournal
+from app.deployment import DeploymentConfig
 
 
 class ExecutorAndFinalityTests(unittest.TestCase):
@@ -68,6 +70,33 @@ class ExecutorAndFinalityTests(unittest.TestCase):
                 execute=True,
             )
 
+    def _deployment(self, schema: Path) -> DeploymentConfig:
+        return DeploymentConfig(
+            network="testnet",
+            network_id=2,
+            endpoint="https://grpc.testnet.concordium.com:20000",
+            contract_index=15000,
+            contract_subindex=0,
+            contract_name="mandategraph_v2",
+            protocol_version="v2",
+            module_ref="ab" * 32,
+            schema_path=schema,
+            deployment_block_height=51_500_000,
+            deployment_block_hash="cd" * 32,
+        )
+
+    def test_live_execution_fails_closed_without_journal_or_intent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            schema = Path(tmp) / "schema.bin"
+            schema.write_bytes(b"\x00")
+            with self.assertRaises(LiveExecutionGuardError):
+                execute_call(
+                    self._sample_call(),
+                    contract_name="mandategraph_v2",
+                    schema_path=schema,
+                    execute=True,
+                )
+
     def test_execute_call_submits_and_verifies_grpc_finality(self):
         tx_hash = "ab" * 32
         seen_cmds = []
@@ -75,6 +104,8 @@ class ExecutorAndFinalityTests(unittest.TestCase):
         def fake_runner(args):
             seen_cmds.append(args)
             return f"Transaction '{tx_hash}' sent to the baker.\n"
+
+        sender = "3N1BvFQw3cHhVxxe3fgAbA3LZtTRMZhx4WhEJpwJjXyG837Gcg"
 
         def fake_verifier(tx):
             self.assertEqual(tx, tx_hash)
@@ -88,11 +119,18 @@ class ExecutorAndFinalityTests(unittest.TestCase):
                 energy=1_100,
                 reject_code=None,
                 events=[{"kind": "created", "id": 1}],
+                sender=sender,
+                contract_index=15000,
+                contract_subindex=0,
+                entrypoint="createRoot",
+                amount_micro_ccd=100_000_000,
+                effect="contract_update",
             )
 
         with tempfile.TemporaryDirectory() as tmp:
             schema = Path(tmp) / "schema.bin"
             schema.write_bytes(b"\x00")
+            journal = ExecutionJournal(Path(tmp) / "journal.sqlite")
             result = execute_call(
                 self._sample_call(),
                 contract_name="mandategraph_v2",
@@ -100,6 +138,20 @@ class ExecutorAndFinalityTests(unittest.TestCase):
                 execute=True,
                 runner=fake_runner,
                 verifier=fake_verifier,
+                journal=journal,
+                run_id="run",
+                step_id="create_root",
+                deployment=self._deployment(schema),
+                intended=IntendedTransaction(
+                    contract_index=15000,
+                    contract_subindex=0,
+                    entrypoint="createRoot",
+                    sender=sender,
+                    amount_micro_ccd=100_000_000,
+                    module_ref="ab" * 32,
+                    expected_effect="contract_update",
+                    expected_event_kind="created",
+                ),
             )
         self.assertTrue(result["executed"])
         self.assertTrue(result["submitted"])

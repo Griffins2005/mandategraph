@@ -11,6 +11,9 @@
 #   - worker       (child holder, runs real repo-audit task & redeems signed voucher)
 #   - evaluator    (independently verifies deliverable & signs 132-byte voucher)
 #
+# Live mutations (--execute) go through backend/app/blockchain/live_exec.py.
+# That path claims the SQLite journal, encodes parameters with the module schema,
+# and verifies finality before the next stage. A dry run only prints commands.
 # Stateful stages (every downstream stage reads finalized upstream outputs via
 # `mandate-indexer`, with zero hardcoded mandate IDs or block placeholders):
 #   1. Build v2 Wasm (--verifiable optional) + embedded schema; record build provenance
@@ -224,6 +227,37 @@ locate_field() {
   "$INDEXER" locate --tx "$tx_hash" --version v2 --endpoint "$GRPC_URL" | "$PY" -c "import json,sys; d=json.load(sys.stdin); print($expr)"
 }
 
+json_field() {
+  "$PY" -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$1" "$2"
+}
+
+run_live() {
+  local out="$1"
+  local command="$2"
+  shift 2
+  local step="" sender="" sender_name=""
+  local rest=()
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --step) step="$2"; shift 2 ;;
+      --sender) sender="$2"; shift 2 ;;
+      --sender-name) sender_name="$2"; shift 2 ;;
+      *) rest+=("$1"); shift ;;
+    esac
+  done
+  PYTHONPATH="$REPO/backend" "$PY" -m app.blockchain.live_exec \
+    --journal "$WORK/journal.sqlite" \
+    --run-id deploy-v2 \
+    --step "$step" \
+    --sender "$sender" \
+    --sender-name "$sender_name" \
+    --grpc-ip "$ENDPOINT" \
+    --grpc-port "$PORT" \
+    --out "$out" \
+    "$command" \
+    "${rest[@]}"
+}
+
 expect_reject() {
   local label="$1"
   local pattern="$2"
@@ -259,14 +293,17 @@ if [[ "$EXECUTE" -eq 0 ]]; then
   CHILD_ID="DRYRUN_CHILD_ID"
   CLOSE_BLOCK_HEIGHT="DRYRUN_CLOSE_HEIGHT"
 else
-  concordium-client module deploy "$WASM" --name "$MODULE_NAME" --sender "$OWNER" --no-confirm "${GRPC[@]}" | tee "$WORK/deploy.txt"
-  MODULE_REF="$(sed -n "s/.*'\([0-9a-fA-F]\{64\}\)'.*/\1/p" "$WORK/deploy.txt" | head -1)"
-  concordium-client contract init "$MODULE_NAME" --contract mandate --parameter-json "$WORK/init.json" --schema "$SCHEMA" --energy 100000 --sender "$OWNER" --name "$CONTRACT_NAME" --no-confirm "${GRPC[@]}" | tee "$WORK/init.txt"
-  INIT_TX="$(extract_tx_from_file "$WORK/init.txt")"
-  "$INDEXER" locate --tx "$INIT_TX" --version v2 --endpoint "$GRPC_URL" >"$WORK/init_locate.json"
-  CONTRACT_INDEX="$("$PY" -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["contract"]["index"])' "$WORK/init_locate.json")"
-  INIT_BLOCK_HEIGHT="$("$PY" -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["block_height"])' "$WORK/init_locate.json")"
-  INIT_BLOCK_HASH="$("$PY" -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["block_hash"])' "$WORK/init_locate.json")"
+  run_live "$WORK/module.json" module-deploy \
+    --step deploy-module --sender "$OWNER_ADDR" --sender-name "$OWNER" \
+    --wasm "$WASM" --module-name "$MODULE_NAME"
+  MODULE_REF="$(json_field "$WORK/module.json" module_ref)"
+  run_live "$WORK/init.json.result" contract-init \
+    --step init-contract --sender "$OWNER_ADDR" --sender-name "$OWNER" \
+    --module-ref "$MODULE_REF" --module-name "$MODULE_NAME" --contract-name "$CONTRACT_NAME" \
+    --schema "$SCHEMA" --parameter-file "$WORK/init.json" --indexer "$INDEXER"
+  CONTRACT_INDEX="$(json_field "$WORK/init.json.result" contract_index)"
+  INIT_BLOCK_HEIGHT="$(json_field "$WORK/init.json.result" block_height)"
+  INIT_BLOCK_HASH="$(json_field "$WORK/init.json.result" block_hash)"
   echo "    finalized contract=<$CONTRACT_INDEX,0> module=$MODULE_REF init_height=$INIT_BLOCK_HEIGHT"
 
   echo "==> [3/11] Write authoritative DeploymentConfig manifest ($WORK/deployment.json)"
@@ -294,16 +331,31 @@ PYEOF
 fi
 
 echo "==> [4/11] Register orchestrator ($ORCH_ADDR) and worker ($WORK_ADDR)"
-run_cmd concordium-client contract update "$CONTRACT_NAME" --entrypoint registerAgent --parameter-json "$WORK/register_orchestrator.json" --schema "$SCHEMA" --energy 100000 --sender "$OWNER" --no-confirm "${GRPC[@]}"
-run_cmd concordium-client contract update "$CONTRACT_NAME" --entrypoint registerAgent --parameter-json "$WORK/register_worker.json" --schema "$SCHEMA" --energy 100000 --sender "$OWNER" --no-confirm "${GRPC[@]}"
+if [[ "$EXECUTE" -eq 0 ]]; then
+  run_cmd concordium-client contract update "$CONTRACT_NAME" --entrypoint registerAgent --parameter-json "$WORK/register_orchestrator.json" --schema "$SCHEMA" --energy 100000 --sender "$OWNER" --no-confirm "${GRPC[@]}"
+  run_cmd concordium-client contract update "$CONTRACT_NAME" --entrypoint registerAgent --parameter-json "$WORK/register_worker.json" --schema "$SCHEMA" --energy 100000 --sender "$OWNER" --no-confirm "${GRPC[@]}"
+else
+  run_live "$WORK/register_orchestrator.result" contract-update \
+    --step register-orchestrator --sender "$OWNER_ADDR" --sender-name "$OWNER" \
+    --deployment "$WORK/deployment.json" --entrypoint registerAgent \
+    --parameter-file "$WORK/register_orchestrator.json" --contract-name "$CONTRACT_NAME" --indexer "$INDEXER"
+  run_live "$WORK/register_worker.result" contract-update \
+    --step register-worker --sender "$OWNER_ADDR" --sender-name "$OWNER" \
+    --deployment "$WORK/deployment.json" --entrypoint registerAgent \
+    --parameter-file "$WORK/register_worker.json" --contract-name "$CONTRACT_NAME" --indexer "$INDEXER"
+fi
 
 echo "==> [5/11] Fund 100 CCD root mandate (claim_grace_ms=$GRACE_MS) and extract finalized ROOT_ID"
 if [[ "$EXECUTE" -eq 0 ]]; then
   run_cmd concordium-client contract update "$CONTRACT_NAME" --entrypoint createRoot --parameter-json "$WORK/root.json" --schema "$SCHEMA" --amount 100 --energy 100000 --sender "$OWNER" --no-confirm "${GRPC[@]}"
 else
-  concordium-client contract update "$CONTRACT_NAME" --entrypoint createRoot --parameter-json "$WORK/root.json" --schema "$SCHEMA" --amount 100 --energy 100000 --sender "$OWNER" --no-confirm "${GRPC[@]}" | tee "$WORK/create_root.txt"
-  ROOT_TX="$(extract_tx_from_file "$WORK/create_root.txt")"
-  ROOT_ID="$(locate_field "$ROOT_TX" '[e["id"] for e in d["events"] if e.get("kind")=="created"][0]')"
+  run_live "$WORK/create_root.result" contract-update \
+    --step create-root --sender "$OWNER_ADDR" --sender-name "$OWNER" \
+    --deployment "$WORK/deployment.json" --entrypoint createRoot \
+    --parameter-file "$WORK/root.json" --amount-micro 100000000 \
+    --contract-name "$CONTRACT_NAME" --indexer "$INDEXER" --expected-event-kind created
+  ROOT_TX="$(json_field "$WORK/create_root.result" tx_hash)"
+  ROOT_ID="$(json_field "$WORK/create_root.result" mandate_id)"
   echo "    finalized ROOT_ID=$ROOT_ID (tx=$ROOT_TX)"
 fi
 
@@ -324,9 +376,13 @@ echo "==> [6/11] Delegate 60 CCD child mandate from orchestrator to worker and e
 if [[ "$EXECUTE" -eq 0 ]]; then
   run_cmd concordium-client contract update "$CONTRACT_NAME" --entrypoint delegate --parameter-json "$WORK/child.json" --schema "$SCHEMA" --energy 100000 --sender "$ORCHESTRATOR" --no-confirm "${GRPC[@]}"
 else
-  concordium-client contract update "$CONTRACT_NAME" --entrypoint delegate --parameter-json "$WORK/child.json" --schema "$SCHEMA" --energy 100000 --sender "$ORCHESTRATOR" --no-confirm "${GRPC[@]}" | tee "$WORK/delegate.txt"
-  CHILD_TX="$(extract_tx_from_file "$WORK/delegate.txt")"
-  CHILD_ID="$(locate_field "$CHILD_TX" '[e["id"] for e in d["events"] if e.get("kind")=="created"][0]')"
+  run_live "$WORK/delegate.result" contract-update \
+    --step delegate-child --sender "$ORCH_ADDR" --sender-name "$ORCHESTRATOR" \
+    --deployment "$WORK/deployment.json" --entrypoint delegate \
+    --parameter-file "$WORK/child.json" --contract-name "$CONTRACT_NAME" \
+    --indexer "$INDEXER" --expected-event-kind created
+  CHILD_TX="$(json_field "$WORK/delegate.result" tx_hash)"
+  CHILD_ID="$(json_field "$WORK/delegate.result" mandate_id)"
   echo "    finalized CHILD_ID=$CHILD_ID (tx=$CHILD_TX)"
 fi
 
@@ -357,10 +413,23 @@ cat >"$WORK/bad_evaluator.json" <<EOF
 EOF
 
 echo "==> [7/11] Adversarial checks: reject 50 CCD overspend (-15) & evaluator substitution (-12)"
-expect_reject "50 CCD overspend" "BudgetExceeded|code -15" "$WORK/overspend.txt" \
-  concordium-client contract update "$CONTRACT_NAME" --entrypoint delegate --parameter-json "$WORK/overspend.json" --schema "$SCHEMA" --energy 100000 --sender "$ORCHESTRATOR" --no-confirm "${GRPC[@]}"
-expect_reject "evaluator substitution" "Unauthorized|code -12" "$WORK/bad_evaluator.txt" \
-  concordium-client contract update "$CONTRACT_NAME" --entrypoint delegate --parameter-json "$WORK/bad_evaluator.json" --schema "$SCHEMA" --energy 100000 --sender "$ORCHESTRATOR" --no-confirm "${GRPC[@]}"
+if [[ "$EXECUTE" -eq 0 ]]; then
+  expect_reject "50 CCD overspend" "BudgetExceeded|code -15" "$WORK/overspend.txt" \
+    concordium-client contract update "$CONTRACT_NAME" --entrypoint delegate --parameter-json "$WORK/overspend.json" --schema "$SCHEMA" --energy 100000 --sender "$ORCHESTRATOR" --no-confirm "${GRPC[@]}"
+  expect_reject "evaluator substitution" "Unauthorized|code -12" "$WORK/bad_evaluator.txt" \
+    concordium-client contract update "$CONTRACT_NAME" --entrypoint delegate --parameter-json "$WORK/bad_evaluator.json" --schema "$SCHEMA" --energy 100000 --sender "$ORCHESTRATOR" --no-confirm "${GRPC[@]}"
+else
+  run_live "$WORK/overspend.result" contract-update \
+    --step reject-overspend --sender "$ORCH_ADDR" --sender-name "$ORCHESTRATOR" \
+    --deployment "$WORK/deployment.json" --entrypoint delegate \
+    --parameter-file "$WORK/overspend.json" --contract-name "$CONTRACT_NAME" \
+    --indexer "$INDEXER" --expect-ok false --expected-reject-code -15
+  run_live "$WORK/bad_evaluator.result" contract-update \
+    --step reject-evaluator --sender "$ORCH_ADDR" --sender-name "$ORCHESTRATOR" \
+    --deployment "$WORK/deployment.json" --entrypoint delegate \
+    --parameter-file "$WORK/bad_evaluator.json" --contract-name "$CONTRACT_NAME" \
+    --indexer "$INDEXER" --expect-ok false --expected-reject-code -12
+fi
 
 echo "==> [8/11] Execute real repo-audit service, verify deliverable, build finalized 132-byte voucher, redeem & reject replay"
 if [[ "$EXECUTE" -eq 0 ]]; then
@@ -369,8 +438,8 @@ if [[ "$EXECUTE" -eq 0 ]]; then
   echo "[dry-run] external --voucher-signer-cmd produces AccountSignatures -> worker submits settleWithVoucher -> replay rejected (-21)"
 else
   # Produce & independently verify real artifact; build executable voucher from finalized v2 snapshot!
-  PYTHONPATH="$REPO/backend" "$PY" - "$REPO" "$WORK" "$CONTRACT_INDEX" "$CHILD_ID" "$VOUCHER_DEADLINE" "$GRPC_URL" "$INDEXER" <<'PYEOF'
-import json, sys
+  MANDATEGRAPH_COMMIT="$GIT_COMMIT" PYTHONPATH="$REPO/backend" "$PY" - "$REPO" "$WORK" "$CONTRACT_INDEX" "$CHILD_ID" "$VOUCHER_DEADLINE" "$GRPC_URL" "$INDEXER" <<'PYEOF'
+import json, os, sys
 from pathlib import Path
 from app.agents.repo_audit_service import AuditTask, evaluate_deliverable, execute_worker_task
 from app.blockchain.indexer import fetch_snapshot
@@ -379,7 +448,11 @@ from app.chain import Snapshot
 
 _, repo_s, work_s, idx_s, cid_s, deadline, ep, idx_bin = sys.argv
 repo, work = Path(repo_s), Path(work_s)
-task = AuditTask(task_id="mandate-src-audit", target_dir=repo / "contracts" / "mandate" / "src")
+task = AuditTask(
+    task_id="mandate-src-audit",
+    target_dir=repo / "contracts" / "mandate" / "src",
+    commit=os.environ["MANDATEGRAPH_COMMIT"],
+)
 deliv = execute_worker_task(task, mandate_id=int(cid_s))
 ok, reason = evaluate_deliverable(
     task,
@@ -439,11 +512,23 @@ sigs = json.loads(Path(sys.argv[2]).read_text())
 param = format_voucher_update_param(req, sigs)
 Path(sys.argv[3]).write_text(json.dumps(param, indent=2) + "\n", encoding="utf-8")
 PYEOF
-    concordium-client contract update "$CONTRACT_NAME" --entrypoint settleWithVoucher --parameter-json "$WORK/settle_voucher.json" --schema "$SCHEMA" --energy 100000 --sender "$WORKER" --no-confirm "${GRPC[@]}" | tee "$WORK/settle_voucher.txt"
-    expect_reject "duplicate voucher replay" "DuplicateReceipt|code -21" "$WORK/voucher_replay.txt" \
-      concordium-client contract update "$CONTRACT_NAME" --entrypoint settleWithVoucher --parameter-json "$WORK/settle_voucher.json" --schema "$SCHEMA" --energy 100000 --sender "$WORKER" --no-confirm "${GRPC[@]}"
+    run_live "$WORK/settle_voucher.result" contract-update \
+      --step settle-voucher --sender "$WORK_ADDR" --sender-name "$WORKER" \
+      --deployment "$WORK/deployment.json" --entrypoint settleWithVoucher \
+      --parameter-file "$WORK/settle_voucher.json" --contract-name "$CONTRACT_NAME" \
+      --indexer "$INDEXER" --expected-event-kind settled
+    run_live "$WORK/voucher_replay.result" contract-update \
+      --step settle-voucher-replay --sender "$WORK_ADDR" --sender-name "$WORKER" \
+      --deployment "$WORK/deployment.json" --entrypoint settleWithVoucher \
+      --parameter-file "$WORK/settle_voucher.json" --contract-name "$CONTRACT_NAME" \
+      --indexer "$INDEXER" --expect-ok false --expected-reject-code -21
   else
-    concordium-client contract update "$CONTRACT_NAME" --entrypoint settle --parameter-json "$WORK/settle_direct.json" --schema "$SCHEMA" --energy 100000 --sender "$EVALUATOR" --no-confirm "${GRPC[@]}" | tee "$WORK/settle_direct.txt"
+    echo "Warning: direct evaluator settlement is not the voucher proof." >&2
+    run_live "$WORK/settle_direct.result" contract-update \
+      --step settle-direct --sender "$EVAL_ADDR" --sender-name "$EVALUATOR" \
+      --deployment "$WORK/deployment.json" --entrypoint settle \
+      --parameter-file "$WORK/settle_direct.json" --contract-name "$CONTRACT_NAME" \
+      --indexer "$INDEXER" --expected-event-kind settled
   fi
 fi
 
@@ -451,10 +536,25 @@ printf '%s\n' "${ROOT_ID/DRYRUN_ROOT_ID/1}" >"$WORK/id_root.json"
 printf '%s\n' "${CHILD_ID/DRYRUN_CHILD_ID/2}" >"$WORK/id_child.json"
 
 echo "==> [9/11] Two-phase revocation: revoke ROOT_ID & assert premature close is blocked inside claim_grace_ms"
-run_cmd concordium-client contract update "$CONTRACT_NAME" --entrypoint revoke --parameter-json "$WORK/id_root.json" --schema "$SCHEMA" --energy 100000 --sender "$OWNER" --no-confirm "${GRPC[@]}"
+if [[ "$EXECUTE" -eq 0 ]]; then
+  run_cmd concordium-client contract update "$CONTRACT_NAME" --entrypoint revoke --parameter-json "$WORK/id_root.json" --schema "$SCHEMA" --energy 100000 --sender "$OWNER" --no-confirm "${GRPC[@]}"
+else
+  run_live "$WORK/revoke.result" contract-update \
+    --step revoke-root --sender "$OWNER_ADDR" --sender-name "$OWNER" \
+    --deployment "$WORK/deployment.json" --entrypoint revoke \
+    --parameter-file "$WORK/id_root.json" --contract-name "$CONTRACT_NAME" --indexer "$INDEXER"
+fi
 if [[ "$GRACE_MS" -gt 0 ]]; then
-  expect_reject "premature close inside grace window" "NotClosable|code -23" "$WORK/premature_close.txt" \
-    concordium-client contract update "$CONTRACT_NAME" --entrypoint close --parameter-json "$WORK/id_child.json" --schema "$SCHEMA" --energy 100000 --sender "$OWNER" --no-confirm "${GRPC[@]}"
+  if [[ "$EXECUTE" -eq 0 ]]; then
+    expect_reject "premature close inside grace window" "NotClosable|code -23" "$WORK/premature_close.txt" \
+      concordium-client contract update "$CONTRACT_NAME" --entrypoint close --parameter-json "$WORK/id_child.json" --schema "$SCHEMA" --energy 100000 --sender "$OWNER" --no-confirm "${GRPC[@]}"
+  else
+    run_live "$WORK/premature_close.result" contract-update \
+      --step premature-close --sender "$OWNER_ADDR" --sender-name "$OWNER" \
+      --deployment "$WORK/deployment.json" --entrypoint close \
+      --parameter-file "$WORK/id_child.json" --contract-name "$CONTRACT_NAME" \
+      --indexer "$INDEXER" --expect-ok false --expected-reject-code -23
+  fi
 fi
 
 echo "==> [10/11] Wait for claim_grace_ms, close CHILD_ID & ROOT_ID and refund 75 CCD to owner"
@@ -463,13 +563,20 @@ if [[ "$EXECUTE" -eq 1 && "$GRACE_MS" -gt 0 ]]; then
   echo "Sleeping ${WAIT_SECS}s for claim_grace_ms to elapse..."
   sleep "$WAIT_SECS"
 fi
-run_cmd concordium-client contract update "$CONTRACT_NAME" --entrypoint close --parameter-json "$WORK/id_child.json" --schema "$SCHEMA" --energy 100000 --sender "$OWNER" --no-confirm "${GRPC[@]}"
 if [[ "$EXECUTE" -eq 0 ]]; then
+  run_cmd concordium-client contract update "$CONTRACT_NAME" --entrypoint close --parameter-json "$WORK/id_child.json" --schema "$SCHEMA" --energy 100000 --sender "$OWNER" --no-confirm "${GRPC[@]}"
   run_cmd concordium-client contract update "$CONTRACT_NAME" --entrypoint close --parameter-json "$WORK/id_root.json" --schema "$SCHEMA" --energy 100000 --sender "$OWNER" --no-confirm "${GRPC[@]}"
 else
-  concordium-client contract update "$CONTRACT_NAME" --entrypoint close --parameter-json "$WORK/id_root.json" --schema "$SCHEMA" --energy 100000 --sender "$OWNER" --no-confirm "${GRPC[@]}" | tee "$WORK/close_root.txt"
-  CLOSE_TX="$(extract_tx_from_file "$WORK/close_root.txt")"
-  CLOSE_BLOCK_HEIGHT="$(locate_field "$CLOSE_TX" 'd["block_height"]')"
+  run_live "$WORK/close_child.result" contract-update \
+    --step close-child --sender "$OWNER_ADDR" --sender-name "$OWNER" \
+    --deployment "$WORK/deployment.json" --entrypoint close \
+    --parameter-file "$WORK/id_child.json" --contract-name "$CONTRACT_NAME" --indexer "$INDEXER"
+  run_live "$WORK/close_root.result" contract-update \
+    --step close-root --sender "$OWNER_ADDR" --sender-name "$OWNER" \
+    --deployment "$WORK/deployment.json" --entrypoint close \
+    --parameter-file "$WORK/id_root.json" --contract-name "$CONTRACT_NAME" --indexer "$INDEXER"
+  CLOSE_TX="$(json_field "$WORK/close_root.result" tx_hash)"
+  CLOSE_BLOCK_HEIGHT="$(json_field "$WORK/close_root.result" block_height)"
 fi
 
 echo "==> [11/11] Reconcile full execution via raw gRPC v2 event indexer (no placeholders)"
