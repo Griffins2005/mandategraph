@@ -7,6 +7,7 @@ historical voucher was not checked against CIS-8004.
 
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 
@@ -68,6 +69,14 @@ def execution_story(repo: Path | None = None) -> dict:
     snapshot = recorded_v2_snapshot("MANDATEGRAPH_SNAPSHOT=recorded")
     checks = [*invariants(snapshot), *closed_workflow(snapshot)]
     on_chain_evidence = V2_SETTLEMENT["evidence"]
+    historical_path = root / "evidence" / "v2" / "historical-artifact.json"
+    if historical_path.is_file():
+        historical_artifact = json.loads(historical_path.read_text(encoding="utf-8"))
+    else:
+        historical_artifact = {
+            "matches_voucher_evidence": False,
+            "note": "The original deliverable bytes were not in this checkout.",
+        }
     return {
         "chain_submitted_by_this_report": False,
         "registry_checked_during_settlement": False,
@@ -103,6 +112,7 @@ def execution_story(repo: Path | None = None) -> dict:
             "evidence": on_chain_evidence,
             "via_voucher": True,
         },
+        "historical_artifact": historical_artifact,
         "reference_task": {
             **reference,
             "on_chain_evidence": on_chain_evidence,

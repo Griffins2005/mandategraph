@@ -203,6 +203,24 @@ class ChainReadTests(unittest.TestCase):
         self.assertIn("5c5a9f618e45abf01d42580388a4d34290a26d0b503ad0a4c2fb9ad962b9ea1d", hashes)
         self.assertNotIn("a819c68331c04bface3fa93a84329d503420b928995da2d5a31f093ebd295ff4", hashes)
 
+    def test_a_deployment_mismatch_is_not_replaced_with_recorded_evidence(self):
+        from app.deployment import DeploymentMismatchError
+
+        def mismatch(run=None, deployment=None):
+            raise DeploymentMismatchError("module mismatch")
+
+        original = chain._read_snapshot
+        chain._cached = None
+        chain._cached_at = 0.0
+        chain._read_snapshot = mismatch
+        try:
+            with self.assertRaises(DeploymentMismatchError):
+                chain.load_snapshot()
+        finally:
+            chain._read_snapshot = original
+            chain._cached = None
+            chain._cached_at = 0.0
+
 
 if __name__ == "__main__":
     unittest.main()

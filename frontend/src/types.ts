@@ -212,4 +212,24 @@ export type StoryReport = {
     technical_reclaim: string;
     economic_reclaim: string;
   };
+  historical_artifact?: {
+    matches_voucher_evidence?: boolean;
+    task_id?: string;
+    mandate_id?: number;
+    artifact_sha256?: string;
+    note?: string;
+  };
+};
+
+export type CommissionReport = {
+  ok: boolean;
+  status: string;
+  execution: string;
+  chain_submitted: boolean;
+  reason: string;
+  plan?: { depth?: number; budget?: number; jobs?: { name: string; budget: number; holder: string }[] };
+  artifacts?: { name: string; file_count?: number; evidence_hex: string; accepted: boolean; reason: string }[];
+  incorporation?: { sha256: string; worker_evidence: string; subcontractor_evidence: string } | null;
+  voucher?: { status: string; reason: string };
+  live_submission?: { status: string; reason: string };
 };

@@ -1,0 +1,12 @@
+{
+  "transaction": "5c5a9f618e45abf01d42580388a4d34290a26d0b503ad0a4c2fb9ad962b9ea1d",
+  "mandate_id": 2,
+  "task_id": "mandate-src-audit",
+  "commit": "4d28108143dafe2d8294fd7ce52bbd17cb4c903f",
+  "file_count": 5,
+  "artifact_sha256": "9acd5510a16e777288e1103726ee8e5c966d325d9b214b1fd0c264bf6f9ac224",
+  "voucher_evidence": "9acd5510a16e777288e1103726ee8e5c966d325d9b214b1fd0c264bf6f9ac224",
+  "matches_voucher_evidence": true,
+  "source": "Canonical JSON of the local .deploy-v2/deliverable.json from the recorded settlement.",
+  "note": "The original deliverable matches the voucher evidence. This file does not include signing keys or signature bytes. The signature remains inside the finalized transaction."
+}

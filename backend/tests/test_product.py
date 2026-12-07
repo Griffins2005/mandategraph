@@ -74,6 +74,38 @@ class RegistryBoundaryTests(unittest.TestCase):
         self.assertNotIn(sample["owner_account"], V2_DEPLOYMENT.roles.values())
         self.assertFalse(sample["live_query"])
 
+    def test_missing_status_wallet_or_network_is_not_a_bound_agent(self):
+        account = "32YbTAHTmUrm2KcVF9NkweZNHufH6NipYGQMwS49BKHWy8XXgs"
+        alias = "32YbTAHTmUrm2KcVF9NkweZNHufH6NipYGQMwS493JqeePZf7U"
+
+        def report(agent):
+            return agents_by_owner(account, transport=lambda _account: {"network": "testnet", "agents": [agent]})
+
+        missing_status = report({"owner_account": account, "agent_wallet": account})
+        self.assertFalse(missing_status["cis8004_registered"])
+        self.assertIn("Active", missing_status["reason"])
+        missing_wallet = report({"owner_account": account, "status": "Active"})
+        self.assertFalse(missing_wallet["cis8004_registered"])
+        self.assertIn("wallet", missing_wallet["reason"])
+        other_network = agents_by_owner(
+            account,
+            transport=lambda _account: {
+                "network": "mainnet",
+                "agents": [{"owner_account": account, "agent_wallet": account, "status": "Active"}],
+            },
+        )
+        self.assertFalse(other_network["cis8004_registered"])
+        self.assertIn("testnet", other_network["reason"])
+        bound = report(
+            {
+                "owner_account": alias,
+                "agent_wallet": alias,
+                "status": "Active",
+                "token_id_u64": 7,
+            }
+        )
+        self.assertTrue(bound["cis8004_registered"])
+
     def test_recorded_v2_tree_conserves_the_closed_balance(self):
         snapshot = recorded_v2_snapshot("offline")
         self.assertTrue(all(check["ok"] for check in invariants(snapshot)))

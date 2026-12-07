@@ -1,8 +1,11 @@
 from datetime import datetime, timezone
 
-from fastapi import Depends, FastAPI, HTTPException
+import json
+
+from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from app.agents.commission import run_commission
 from app.agents.orchestrator import run as run_workflow
 from app.allocate import PARENT_SCOPE, ROOT_BUDGET, reserve
 from app.attacks import run_attacks
@@ -332,5 +335,16 @@ def close(body: MandateAction, snapshot: Snapshot = Depends(current_snapshot)) -
 
 
 @app.post("/workflow")
-def workflow() -> dict:
-    return run_workflow()
+async def workflow(request: Request) -> dict:
+    raw = (await request.body()).strip()
+    if not raw:
+        return run_workflow()
+    try:
+        objective = json.loads(raw)
+    except json.JSONDecodeError as error:
+        raise HTTPException(status_code=400, detail="workflow body must be JSON") from error
+    if not isinstance(objective, dict):
+        raise HTTPException(status_code=400, detail="workflow body must be an object")
+    if not objective:
+        return run_workflow()
+    return run_commission(objective)

@@ -84,6 +84,8 @@ jobs:
               "evidence/v2/module.json",
               "evidence/v2/live-check.json",
               "evidence/v2/replay-check.json",
+              "evidence/v2/historical-deliverable.json",
+              "evidence/v2/historical-artifact.json",
           ]
           missing = [name for name in required if not (root / name).is_file()]
           if missing:

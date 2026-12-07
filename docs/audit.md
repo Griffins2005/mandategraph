@@ -210,7 +210,7 @@ The 160-trace differential Wasm fuzzer is effective at catching state-accounting
 
 1. **Completed (Code & Tests):** All 5 confirmed findings (`AUD-01`..`AUD-05`) and the mutation-discovered test gap (`MUT-01`) have been fixed minimally with regression tests and CI integration (`.github/workflows/ci.yml` now also runs `audit/model_check.py`).
 2. **Done on testnet:** `<13269, 0>` is the verifiable four-account v2 deployment. `mandate-indexer` replay `51762740..=51763247` reconciled with no mismatches and a `0 CCD` balance. See [docs/execution-validation.md](execution-validation.md).
-3. **CI stays offline:** `.github/workflows/ci.yml` checks the v2 Wasm module, the **6** indexer tests, the reference ledger, the model checker, the **100** backend tests (including the recorded `<13269, 0>` evidence), and the dashboard build. It asserts the default deployment is `<13269, 0>` and that `evidence/v2` is present. It does not deploy, broadcast, or query a node.
+3. **CI stays offline:** `.github/workflows/ci.yml` checks the v2 Wasm module, the **6** indexer tests, the reference ledger, the model checker, the backend tests (including the recorded `<13269, 0>` evidence), and the dashboard build. It asserts the default deployment is `<13269, 0>` and that `evidence/v2` is present, including the recovered settlement artifact. It does not deploy, broadcast, or query a node. The count of **100** backend tests in section 1 is the audited baseline. Later checkouts add tests; CI runs the suite that is in the tree.
 
 ---
 

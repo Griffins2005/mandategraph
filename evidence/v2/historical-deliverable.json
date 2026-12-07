@@ -1,0 +1,54 @@
+{
+  "cargo_lock_path": "contracts/mandate/Cargo.lock",
+  "cargo_lock_sha256": "a1e0ced0b67ecd02975c7cb3a1b99270349e53f41db25a78402dd296226cb709",
+  "commit": "4d28108143dafe2d8294fd7ce52bbd17cb4c903f",
+  "file_count": 5,
+  "files": [
+    {
+      "bytes": 12632,
+      "lines": 385,
+      "path": "contracts/mandate/src/delegation.rs",
+      "sha256": "09f4b19852ce415107a201ab088688c21cc9ab16da30aa14394d2dcb3d797fa5",
+      "unsafe_hits": 0
+    },
+    {
+      "bytes": 2845,
+      "lines": 71,
+      "path": "contracts/mandate/src/errors.rs",
+      "sha256": "17e4e0f69124e0e37efaf25d451d37bc280a77ef491a21cd8ce2c4de18c7a006",
+      "unsafe_hits": 0
+    },
+    {
+      "bytes": 6236,
+      "lines": 230,
+      "path": "contracts/mandate/src/lib.rs",
+      "sha256": "f3cf89bc8f56eb4dd49a9e159f281db08ac304310ceae10116ffcf0248dd5931",
+      "unsafe_hits": 0
+    },
+    {
+      "bytes": 9109,
+      "lines": 290,
+      "path": "contracts/mandate/src/mandate.rs",
+      "sha256": "342423560034cee908e9fba7094df374ed44abbe6e616b287a1e89329378c0ba",
+      "unsafe_hits": 0
+    },
+    {
+      "bytes": 6371,
+      "lines": 202,
+      "path": "contracts/mandate/src/settlement.rs",
+      "sha256": "d0917e16d10352c0b55f8c3434faf20cb79fed34e15180f86d79234c9e6a9f77",
+      "unsafe_hits": 0
+    }
+  ],
+  "glob_patterns": [
+    "*.rs"
+  ],
+  "locked_packages": 295,
+  "prefix": "contracts/mandate/src",
+  "schema": "mandategraph.repo-audit.v2",
+  "source": "git",
+  "task_id": "mandate-src-audit",
+  "total_bytes": 37193,
+  "total_lines": 1178,
+  "unsafe_hits": 0
+}

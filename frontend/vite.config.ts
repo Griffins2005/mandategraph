@@ -82,7 +82,11 @@ export default defineConfig({
             return;
           }
           try {
-            const body = await runWorkflow();
+            const chunks: Buffer[] = [];
+            for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+            const raw = Buffer.concat(chunks).toString("utf8").trim();
+            const objective = raw ? JSON.parse(raw) : undefined;
+            const body = await runWorkflow(objective);
             res.setHeader("content-type", "application/json");
             res.end(JSON.stringify(body));
           } catch (error) {

@@ -195,6 +195,8 @@ def execute_call(
     parameter_bytes: bytes | None = None,
     grpc_args: list[str] | None = None,
     after_accepted: Callable[[str], None] | None = None,
+    registry_allowlist: set[str] | frozenset[str] | None = None,
+    registry_transport=None,
 ) -> dict:
     """Dry-run by default. Live execution claims the journal row before broadcast.
 
@@ -261,6 +263,12 @@ def execute_call(
         amount_micro_ccd=intended.amount_micro_ccd,
         parameter_bytes=submitted,
     )
+    identity_record = _delegation_identity(
+        intended.entrypoint,
+        prepared.get("parameter"),
+        registry_allowlist,
+        registry_transport,
+    )
     idem_key = f"{run_id}:{step_id}"
     claim = journal.claim_submission(
         intent,
@@ -280,6 +288,12 @@ def execute_call(
         )
 
     assert claim.token is not None
+    if identity_record is not None:
+        journal.attach_identity(
+            idem_key,
+            {**identity_record, "intent_sha256": intent.digest()},
+            claim_token=claim.token,
+        )
     run_fn = runner or _run
     verify_fn = verifier or (lambda tx: verify_finality(tx, version=version))
     try:
@@ -318,6 +332,30 @@ def execute_call(
         verify_fn,
         recovered=False,
     )
+
+
+def _delegation_identity(entrypoint: str, parameter: object, allowlist, transport) -> dict | None:
+    """Refuse a new mandate holder before the journal claims submission.
+
+    The check applies only when `MANDATEGRAPH_REQUIRE_REGISTRY` is set. Direct
+    contract callers are outside this path. A refusal raises before
+    `claim_submission`, so a rejected identity does not leave a SUBMITTING row.
+    """
+    if entrypoint not in {"delegate", "createRoot"}:
+        return None
+    from app.identity.registry import live_delegation_decision
+
+    if not isinstance(parameter, dict) or not parameter.get("holder"):
+        decision = live_delegation_decision("", allowlist or set(), transport=transport)
+        if decision["required"]:
+            raise LiveExecutionGuardError("delegation parameter is missing the holder account")
+        return None
+    decision = live_delegation_decision(str(parameter["holder"]), allowlist or set(), transport=transport)
+    if decision["required"] and not decision["allowed"]:
+        raise LiveExecutionGuardError(str(decision["reason"]))
+    if not decision["required"]:
+        return None
+    return decision
 
 
 def _recover_existing(record, prepared, intended, journal, idem_key, intent_sha256, verify_fn) -> dict:

@@ -12,6 +12,8 @@ import json
 import os
 import urllib.request
 
+from app.parameters import same_concordium_account
+
 MCP_URL = "https://agent-registry-mcp.concordium.com/mcp"
 TESTNET_CIS8004 = {
     "index": 12802,
@@ -97,15 +99,30 @@ RECORDED_SAMPLE = {
 }
 
 
-def _classify(account: str, agents: list) -> tuple[list, list]:
-    """An agent binds to this account only when it is active and both owner and wallet are this account."""
+def _same_account(left: object, right: object) -> bool:
+    if same_concordium_account(left, right):
+        return True
+    return isinstance(left, str) and isinstance(right, str) and left != "" and left == right
+
+
+def _classify(account: str, agents: list, *, network: str | None) -> tuple[list, list]:
+    """Bind an agent only with Active status, testnet, and an explicit matching wallet.
+
+    A missing status is not treated as Active. A missing wallet is not filled in
+    from the owner. Comparison uses Concordium's canonical account identity.
+    """
     bound, mismatched = [], []
     for agent in agents:
-        if agent.get("status") not in (None, "Active"):
-            continue
         owner = agent.get("owner_account")
-        wallet = agent.get("agent_wallet") or owner
-        if owner == account and wallet == account:
+        wallet = agent.get("agent_wallet")
+        agent_network = agent.get("network") or network
+        if (
+            agent.get("status") == "Active"
+            and agent_network == "testnet"
+            and wallet
+            and _same_account(owner, account)
+            and _same_account(wallet, account)
+        ):
             bound.append(agent)
         else:
             mismatched.append(agent)
@@ -119,9 +136,16 @@ def agents_by_owner(account: str, *, transport=None) -> dict:
     else:
         raw = transport(account)
     agents = list(raw.get("agents") or [])
-    bound, mismatched = _classify(account, agents)
+    network = raw.get("network")
+    bound, mismatched = _classify(account, agents, network=network if isinstance(network, str) else None)
     if bound:
         reason = "CIS-8004 agent owned by this account, and its wallet is the same account"
+    elif mismatched and any(not item.get("agent_wallet") or not _same_account(item.get("agent_wallet"), account) for item in mismatched):
+        reason = "CIS-8004 record does not bind this account as both owner and agent wallet"
+    elif mismatched and any(item.get("status") != "Active" for item in mismatched):
+        reason = "CIS-8004 record is not Active"
+    elif mismatched and any((item.get("network") or network) != "testnet" for item in mismatched):
+        reason = "CIS-8004 record is not on the testnet registry"
     elif mismatched:
         reason = "CIS-8004 record does not bind this account as both owner and agent wallet"
     else:
@@ -217,13 +241,57 @@ def public_sample(*, transport=None) -> dict:
     return _sample_from(raw, live=transport is None)
 
 
+def registry_required(environ: dict[str, str] | None = None) -> bool:
+    source = os.environ if environ is None else environ
+    return source.get("MANDATEGRAPH_REQUIRE_REGISTRY", "").strip().lower() in {"1", "true", "yes"}
+
+
+def live_delegation_decision(
+    holder: str,
+    allowlist: set[str] | frozenset[str],
+    *,
+    transport=None,
+) -> dict:
+    """Decide whether a live `delegate` or `createRoot` may give this holder a mandate.
+
+    When the flag is off, the record says the check was not required. When it is
+    on, a missing, inactive, or mismatched registry record is a refusal. The
+    mandate contract does not apply this decision.
+    """
+    if not registry_required():
+        return {"required": False, "allowed": True, "holder": holder, "enforced_by_mandate_contract": False}
+    refused = delegation_gate(holder, allowlist, transport=transport)
+    if refused is not None:
+        return {
+            "required": True,
+            "allowed": False,
+            "holder": holder,
+            "reason": refused[1],
+            "enforced_by_mandate_contract": False,
+        }
+    report = agents_by_owner(holder, transport=transport)
+    agent = report["agents"][0]
+    return {
+        "required": True,
+        "allowed": True,
+        "holder": holder,
+        "token_id": str(agent.get("token_id_u64") or agent.get("token_id") or ""),
+        "owner_account": agent.get("owner_account"),
+        "agent_wallet": agent.get("agent_wallet"),
+        "status": agent.get("status"),
+        "network": report.get("network"),
+        "registry_index": report["registry"]["index"],
+        "reason": report["reason"],
+        "enforced_by_mandate_contract": False,
+    }
+
+
 def delegation_gate(holder: str, allowlist: set[str] | frozenset[str], *, transport=None) -> tuple[bool, str] | None:
     """Refuse a new holder when `MANDATEGRAPH_REQUIRE_REGISTRY` is set and the account has no CIS-8004 agent.
 
     The default is off. The mandate contract does not perform this check.
     """
-    flag = os.environ.get("MANDATEGRAPH_REQUIRE_REGISTRY", "").strip().lower()
-    if flag not in {"1", "true", "yes"}:
+    if not registry_required():
         return None
     try:
         report = agents_by_owner(holder, transport=transport)

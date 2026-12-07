@@ -14,6 +14,7 @@ from app.deployment import (
     V2_SETTLEMENT,
     DeploymentConfig,
     explorer_contract_url,
+    DeploymentMismatchError,
     load_deployment,
     recorded_receipts,
     verify_snapshot_matches_deployment,
@@ -234,6 +235,8 @@ def load_snapshot() -> Snapshot:
         return replace(_cached, cached=True)
     try:
         snapshot = _read_snapshot()
+    except DeploymentMismatchError:
+        raise
     except Exception as error:
         cfg = load_deployment()
         if cfg.contract_index != V2_CONTRACT["index"]:
@@ -255,8 +258,7 @@ def _read_snapshot(run=None, deployment: DeploymentConfig | None = None) -> Snap
                 subindex=cfg.contract_subindex,
                 endpoint=cfg.endpoint,
             )
-            if deployment is not None:
-                verify_snapshot_matches_deployment(data, cfg)
+            verify_snapshot_matches_deployment(data, cfg)
             return Snapshot(
                 balance=data["balance"],
                 mandates=data["mandates"],

@@ -53,6 +53,8 @@ The live tree was one child under one root. Deeper delegation is covered by the 
 
 `story.json` maps that lifecycle onto the transaction hashes and records a separate git audit of `contracts/mandate/src/*.rs` at commit `9156dfb5011241c0d0d6dece894e16c9cd9df2a2`. The evaluator re-read those git objects. That digest is not the on-chain settlement evidence. `settlement.json` holds the public voucher fields. The evaluator signature stays inside the finalized transaction.
 
+`historical-deliverable.json` is the original repository-inspection report whose canonical JSON hashes to the voucher evidence above. `historical-artifact.json` records that match. Neither file contains a signing key.
+
 `module.json` records two local Wasm hashes. `contracts/mandate/.deploy-v2/mandate.wasm.v1` hashes to `bef440e55c7aade446b1e16a884b917b56db36041e4acc115da77f3c0c22d598`, the same string as the on-chain module. That file is gitignored. `contracts/mandate/mandate.wasm.v1` hashes to `459f60fc2eee939d79ba773e7dd6329d939c4a994a215c3ae6baa0c700c104c8` and is not the deployed module. A clean checkout does not contain either file.
 
 For the module bytes, hash a rebuilt Wasm and compare it with the module reference above. Do not treat a mismatched local file as the deployed artifact.

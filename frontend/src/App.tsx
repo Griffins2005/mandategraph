@@ -11,7 +11,17 @@ import {
   type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import type { Allocation, AttackReport, EvidenceReport, Graph, IdentityReport, Mandate, StoryReport, WorkflowReport } from "./types";
+import type {
+  Allocation,
+  AttackReport,
+  CommissionReport,
+  EvidenceReport,
+  Graph,
+  IdentityReport,
+  Mandate,
+  StoryReport,
+  WorkflowReport,
+} from "./types";
 
 function roleLine(graph: Graph) {
   const roles = graph.roles ?? {};
@@ -256,8 +266,8 @@ function StoryPanel({ story }: { story: StoryReport | null }) {
     <section className="evidence panel">
       <h2>Execution story</h2>
       <p className="lede">
-        The live testnet tree delegated once. The git audit is a separate reference task. Its digest is not the voucher
-        evidence, and CIS-8004 did not check the settlement.
+        The live testnet tree delegated once. The recovered settlement artifact matches that voucher. The git audit of
+        the current commit is a separate task, and CIS-8004 did not check the settlement.
       </p>
       {story ? (
         <>
@@ -267,6 +277,18 @@ function StoryPanel({ story }: { story: StoryReport | null }) {
               {story.reconciliation.technical_reclaim} {story.reconciliation.economic_reclaim}
             </span>
           </p>
+          {story.historical_artifact ? (
+            <p className={story.historical_artifact.matches_voucher_evidence ? "ok" : "blocked"}>
+              <strong>
+                Historical artifact {story.historical_artifact.matches_voucher_evidence ? "matches" : "does not match"}
+              </strong>
+              <span>
+                {story.historical_artifact.task_id ?? "deliverable"} · mandate {story.historical_artifact.mandate_id ?? "—"} ·{" "}
+                {(story.historical_artifact.artifact_sha256 ?? "").slice(0, 12)}
+                {(story.historical_artifact.artifact_sha256 ?? "").length > 12 ? "…" : ""} {story.historical_artifact.note}
+              </span>
+            </p>
+          ) : null}
           <p className={story.reference_task.ok && !story.reference_task.matches_on_chain_evidence ? "ok" : "blocked"}>
             <strong>Git audit {story.reference_task.ok ? "accepted" : "rejected"}</strong>
             <span>
@@ -284,12 +306,18 @@ function StoryPanel({ story }: { story: StoryReport | null }) {
 
 function WorkflowRun() {
   const [report, setReport] = useState<WorkflowReport | null>(null);
+  const [commission, setCommission] = useState<CommissionReport | null>(null);
+  const [repository, setRepository] = useState("contracts/mandate/src");
+  const [commit, setCommit] = useState("HEAD");
+  const [budget, setBudget] = useState("4");
+  const [subcontract, setSubcontract] = useState(true);
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
   const run = () => {
     setPending(true);
     setProblem(null);
+    setCommission(null);
     fetch("/api/workflow", { method: "POST" })
       .then(async (response) => {
         const body = await response.json();
@@ -300,16 +328,69 @@ function WorkflowRun() {
       .finally(() => setPending(false));
   };
 
+  const inspect = () => {
+    setPending(true);
+    setProblem(null);
+    setReport(null);
+    const micro = Math.round(Number(budget) * 1_000_000);
+    fetch("/api/workflow", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        repository,
+        commit,
+        budget: micro,
+        operations: subcontract ? ["inspect", "subcontract"] : ["inspect"],
+        acceptance: { max_unsafe: 0, subcontract_glob: "errors.rs" },
+      }),
+    })
+      .then(async (response) => {
+        const body = await response.json();
+        if (!response.ok) throw new Error(body.detail ?? body.error ?? response.statusText);
+        setCommission(body as CommissionReport);
+      })
+      .catch((reason: unknown) => setProblem(reason instanceof Error ? reason.message : String(reason)))
+      .finally(() => setPending(false));
+  };
+
   return (
     <section className="evidence panel">
       <h2>Agent workflow</h2>
       <p className="lede">
-        Five roles on the reference ledger. The live testnet tree is one child under one root. This run does not
-        replay that settlement and does not check CIS-8004. Nothing is submitted.
+        Run research stays on the reference ledger and submits nothing. Inspect repository reads the selected git
+        commit. A subcontract asks the worker to include a narrower file check. Neither button signs or broadcasts.
       </p>
+      <div className="row">
+        <input aria-label="repository" value={repository} onChange={(event) => setRepository(event.target.value)} />
+        <input aria-label="commit" value={commit} onChange={(event) => setCommit(event.target.value)} />
+        <input aria-label="budget CCD" inputMode="decimal" value={budget} onChange={(event) => setBudget(event.target.value)} />
+      </div>
+      <label className="lede">
+        <input
+          type="checkbox"
+          checked={subcontract}
+          onChange={(event) => setSubcontract(event.target.checked)}
+        />{" "}
+        Subcontract one file
+      </label>
+      <button className="solid" type="button" onClick={inspect} disabled={pending}>
+        {pending ? "Running…" : "Inspect repository"}
+      </button>
       <button className="solid" type="button" onClick={run} disabled={pending}>
         {pending ? "Running…" : "Run research"}
       </button>
+      {commission ? (
+        <p className={commission.ok ? "ok" : "blocked"}>
+          <strong>{commission.ok ? "Inspection accepted" : "Inspection rejected"}</strong>
+          <span>
+            {commission.reason}. Depth {commission.plan?.depth ?? 0}.{" "}
+            {(commission.artifacts ?? [])
+              .map((item) => `${item.name} ${item.file_count ?? 0} files ${item.evidence_hex.slice(0, 12)}`)
+              .join(". ")}
+            . {commission.voucher?.reason} {commission.live_submission?.reason}
+          </span>
+        </p>
+      ) : null}
       {problem ? <p className="verdict blocked">{problem}</p> : null}
       {report ? (
         <>

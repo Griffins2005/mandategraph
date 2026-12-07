@@ -57,6 +57,7 @@ _ALTERS = (
     ("protocol_version", "TEXT NOT NULL DEFAULT ''"),
     ("module_ref", "TEXT NOT NULL DEFAULT ''"),
     ("claim_token", "TEXT"),
+    ("identity_json", "TEXT NOT NULL DEFAULT ''"),
 )
 
 
@@ -175,6 +176,7 @@ class JournalRecord:
     protocol_version: str = ""
     module_ref: str = ""
     claim_token: str | None = None
+    identity_json: str = ""
 
 
 @dataclass(frozen=True)
@@ -283,6 +285,7 @@ class ExecutionJournal:
             protocol_version=row["protocol_version"] if "protocol_version" in keys else "",
             module_ref=row["module_ref"] if "module_ref" in keys else "",
             claim_token=row["claim_token"] if "claim_token" in keys else None,
+            identity_json=row["identity_json"] if "identity_json" in keys else "",
         )
 
     def get(self, idempotency_key: str) -> JournalRecord | None:
@@ -399,6 +402,21 @@ class ExecutionJournal:
         if not acquired:
             token = None
         return SubmissionClaim(acquired=acquired, token=token, record=record)
+
+    def attach_identity(self, idempotency_key: str, payload: dict, *, claim_token: str) -> None:
+        """Store the registry decision on the row that owns this submission, before broadcast."""
+        encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+        with self._immediate() as conn:
+            updated = conn.execute(
+                """
+                UPDATE executions
+                SET identity_json = ?, updated_at = ?
+                WHERE idempotency_key = ? AND status = ? AND claim_token = ? AND tx_hash IS NULL
+                """,
+                (encoded, self._now(), idempotency_key, STATUS_SUBMITTING, claim_token),
+            )
+            if updated.rowcount != 1:
+                raise StaleJournalError(f"{idempotency_key} cannot store an identity decision")
 
     def record_submitted(self, idempotency_key: str, tx_hash: str, *, claim_token: str) -> None:
         """Move `SUBMITTING` to `SUBMITTED_UNKNOWN` for the owning claim only."""

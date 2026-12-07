@@ -88,6 +88,16 @@ class ReleaseBundleTests(unittest.TestCase):
         self.assertTrue(
             same_concordium_account(replay["registered_aliases"]["orchestrator"], deployment["roles"]["orchestrator"])
         )
+        import json
+
+        deliverable = _load("historical-deliverable.json")
+        artifact = _load("historical-artifact.json")
+        canonical = json.dumps(deliverable, sort_keys=True, separators=(",", ":")).encode()
+        digest = hashlib.sha256(canonical).hexdigest()
+        self.assertEqual(digest, settlement["evidence"])
+        self.assertEqual(artifact["artifact_sha256"], digest)
+        self.assertTrue(artifact["matches_voucher_evidence"])
+        self.assertNotIn("signature", json_text(deliverable).lower())
 
     def test_judge_documents_link_to_files_that_exist(self):
         documents = [

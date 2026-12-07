@@ -1,3 +1,4 @@
+import os
 import sys
 import tempfile
 import unittest
@@ -161,6 +162,51 @@ class ExecutorAndFinalityTests(unittest.TestCase):
         self.assertEqual(result["events"][0]["kind"], "created")
         self.assertEqual(len(seen_cmds), 1)
         self.assertIn("mandategraph_v2", seen_cmds[0])
+
+    def test_registry_refusal_does_not_submit_or_claim_the_journal(self):
+        previous = os.environ.get("MANDATEGRAPH_REQUIRE_REGISTRY")
+        os.environ["MANDATEGRAPH_REQUIRE_REGISTRY"] = "1"
+        calls = {"n": 0}
+
+        def runner(_cmd):
+            calls["n"] += 1
+            return ""
+
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                schema = Path(tmp) / "schema.bin"
+                schema.write_bytes(b"\x00")
+                journal = ExecutionJournal(Path(tmp) / "journal.sqlite")
+                with self.assertRaises(LiveExecutionGuardError):
+                    execute_call(
+                        self._sample_call(),
+                        contract_name="mandategraph_v2",
+                        schema_path=schema,
+                        execute=True,
+                        runner=runner,
+                        journal=journal,
+                        run_id="run",
+                        step_id="create_root",
+                        deployment=self._deployment(schema),
+                        intended=IntendedTransaction(
+                            contract_index=15000,
+                            contract_subindex=0,
+                            entrypoint="createRoot",
+                            sender="3N1BvFQw3cHhVxxe3fgAbA3LZtTRMZhx4WhEJpwJjXyG837Gcg",
+                            amount_micro_ccd=100_000_000,
+                            module_ref="ab" * 32,
+                            expected_effect="contract_update",
+                            expected_event_kind="created",
+                        ),
+                        registry_transport=lambda _account: {"network": "testnet", "agents": []},
+                    )
+                self.assertEqual(journal.list_run("run"), [])
+        finally:
+            if previous is None:
+                os.environ.pop("MANDATEGRAPH_REQUIRE_REGISTRY", None)
+            else:
+                os.environ["MANDATEGRAPH_REQUIRE_REGISTRY"] = previous
+        self.assertEqual(calls["n"], 0)
 
     def test_build_cli_command_omits_amount_for_non_payable_calls(self):
         call = self._sample_call()

@@ -298,12 +298,16 @@ class VoucherAndIndexerTests(unittest.TestCase):
         self.assertEqual(closed_child["available"], 0)
 
     def test_chain_prefers_grpc_indexer_when_binary_is_present(self):
+        from app.deployment import V2_DEPLOYMENT
+
         fake = {
             "version": "v2",
+            "module": V2_DEPLOYMENT.module_ref,
+            "contract": {"index": V2_DEPLOYMENT.contract_index, "subindex": 0},
             "block": "aa" * 32,
             "balance": 0,
             "mandates": [],
-            "totals": None,
+            "totals": {"network_id": V2_DEPLOYMENT.network_id},
             "source": "grpc-v2-indexer",
         }
         with (

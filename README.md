@@ -90,16 +90,16 @@ The voucher redemption fee on that 25 CCD settlement was 23.540263 CCD, paid by 
 
 `<13175, 0>` remains the historical v1 contract, including its overspend code `-15`. Select it with `MANDATEGRAPH_DEPLOYMENT=v1`. Do not rerun `deploy.sh` or `deploy_v2.sh --execute`; each run funds or creates another contract. Verify the recorded instances with `contracts/mandate/verify_v2.sh`. Public identifiers are in [evidence/v2/README.md](evidence/v2/README.md).
 
-If a live node read fails, the dashboard shows the recorded v2 tree and says it is not a fresh query. It does not substitute the v1 contract. Set `MANDATEGRAPH_SNAPSHOT=recorded` to show that tree on purpose, still labeled as recorded evidence.
+If a live node read fails, the dashboard shows the recorded v2 tree and says it is not a fresh query. A snapshot whose module, contract, or network does not match the selected deployment is an error and is not replaced with that recording. The dashboard does not substitute the v1 contract. Set `MANDATEGRAPH_SNAPSHOT=recorded` to show the v2 tree on purpose, still labeled as recorded evidence.
 
 ## Limitations
 
 The contract returned the unspent 75 CCD, and the balance is 0. That is technical reclaimability. The worker also paid a 23.540263 CCD transaction fee to receive the 25 CCD payment, so about 1.46 CCD of that payment remained after the fee. Returning the unspent budget does not refund the fee. At this cost, the deployment fits higher-value delegated work. Batching is production research and is not in this release.
 
-The live tree is one child under one root. Deeper delegation is covered by the contract tests and the model checker. It was not this instance.
+The live tree is one child under one root. Deeper delegation is covered by the contract tests, the model checker, and the offline repository-inspection commission. It was not the tree that ran on this instance. A second on-chain tree was not submitted: this checkout has no configured Concordium signing account.
 
-CIS-8004 is an application check against registry `<12802, 0>`. These four accounts are not registered, and one identity created all four. The mandate contract does not enforce the registry.
+CIS-8004 is an application check against registry `<12802, 0>`. These four accounts are not registered, and one identity created all four. The mandate contract does not enforce the registry. `MANDATEGRAPH_REQUIRE_REGISTRY=1` refuses a live `delegate` or `createRoot` before the journal claims submission. The default is off.
 
-The dashboard's git audit hashes the committed contract sources. That digest is not the evidence hash in the voucher settlement.
+The original settlement artifact is `evidence/v2/historical-deliverable.json`. Its canonical SHA-256 is the voucher evidence `9acd5510a16e777288e1103726ee8e5c966d325d9b214b1fd0c264bf6f9ac224`. The dashboard's git audit of the current commit is a different task and does not replace that evidence.
 
 Official Concordium docs: [Smart Contracts Quick Start](https://docs.concordium.com/en/mainnet/docs/smart-contracts/guides/quick-start.html) and [Agent Registry](https://docs.concordium.com/en/mainnet/technical-reference/agent-registry/index.html). Never use mainnet addresses on testnet.

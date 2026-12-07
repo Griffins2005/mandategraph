@@ -10,3 +10,9 @@ frontend/dist/
 .DS_Store
 accounts.local.json
 next.md
+.env
+.env.*
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+demo/
