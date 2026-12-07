@@ -2,6 +2,8 @@
 
 Verifiable authority, budget conservation, and execution provenance for recursive delegation on Concordium.
 
+A mandate is a funded permission. An owner can delegate part of that budget to another account, and that account can only spend what the mandate allows. An evaluator signs a settlement voucher. The contract pays the worker, rejects overspending, evaluator substitution, and voucher replay, and refunds what was not spent. The live demonstration is Concordium testnet contract `<13269, 0>`.
+
 ## Documentation
 
 - [Formal specification (v2)](docs/spec.md)
@@ -10,7 +12,9 @@ Verifiable authority, budget conservation, and execution provenance for recursiv
 - [Protocol](docs/protocol.md)
 - [Architecture](docs/architecture.md)
 - [Threat model](docs/threat-model.md)
-- [Testnet deployment (v1 snapshot)](docs/deployment.md)
+- [Testnet deployment](docs/deployment.md)
+- [Public v2 evidence](evidence/v2/README.md)
+- [Submission notes](docs/submission.md)
 - [Demo path](docs/demo.md)
 
 ## Smart contract (`contracts/mandate`)
@@ -42,11 +46,13 @@ python3 audit/mutate_contract.py
 cd indexer
 cargo clippy --all-targets -- -D warnings
 cargo test
-cargo run -- snapshot --contract 13175
-cargo run -- replay --contract 13175 --from-height 51419754 --to-height 51420441
 cargo run -- snapshot --contract 13269
 cargo run -- replay --contract 13269 --from-height 51762740 --to-height 51763247
+cargo run -- snapshot --contract 13175
+cargo run -- replay --contract 13175 --from-height 51419754 --to-height 51420441
 ```
+
+`locate` with no `--version` decodes protocol v2. A `<13175, 0>` transaction needs `--version v1`.
 
 ## Python reference model & backend
 
@@ -57,7 +63,7 @@ python3 -m unittest discover -s tests -v
 python3 demo.py
 ```
 
-The FastAPI backend (`backend/`) reads the deployed testnet contract pinned to a finalized block through `mandate-indexer` over gRPC v2 (with automatic fallback to `concordium-client`), simulates entrypoints via `concordium-client contract invoke`, verifies off-chain deliverable hashes, constructs canonical 132-byte v2 `SettlementVoucher` signing payloads (`backend/app/blockchain/vouchers.py`), and binds workflow roles to real accounts via `backend/accounts.local.json` (copy from `backend/accounts.example.json`):
+The FastAPI backend (`backend/`) reads `<13269, 0>` through `mandate-indexer` over gRPC v2. If that read fails, or `MANDATEGRAPH_SNAPSHOT=recorded` is set, it serves the recorded v2 tree and labels it as recorded evidence. Entrypoint preview uses `concordium-client contract invoke` against the selected deployment and does not submit. The backend verifies off-chain deliverable hashes from git objects, constructs canonical 132-byte v2 `SettlementVoucher` signing payloads (`backend/app/blockchain/vouchers.py`), and can bind workflow roles to accounts via `backend/accounts.local.json` (copy from `backend/accounts.example.json`):
 
 ```sh
 cd backend
@@ -78,6 +84,22 @@ npm run dev
 
 ## Testnet deployment status
 
-The default API and this dashboard read testnet contract `<13175, 0>` (`docs/deployment.md`), the closed v1 deployment: 100 CCD funded, 60 CCD delegated, 50 CCD overspend rejected with code `-15`, 25 CCD settled, 75 CCD refunded, `0 CCD` remaining. One account held every role. Do not rerun `deploy.sh`; it funds a new root. The verifiable v2 instance is `<13269, 0>`, also closed at `0 CCD`, with overspend code `-18`. `contracts/mandate/deploy_v2.sh` is dry-run by default, and `--execute` submits a new deployment. Verify either instance with `contracts/mandate/verify_v2.sh`. Set `MANDATEGRAPH_DEPLOYMENT_FILE` to the v2 manifest before expecting the API to read `<13269, 0>`.
+The default API and dashboard read testnet contract `<13269, 0>`. It is the verifiable v2 deployment: 100 CCD funded, 60 CCD delegated to the worker, a 50 CCD overspend rejected with code `-18`, 25 CCD settled by `settleWithVoucher`, a replay rejected with `-25`, a close inside the grace window rejected with `-28`, and 75 CCD refunded. The contract balance is 0 CCD. Four distinct accounts signed the transactions. One identity created all four, so this is address separation, not four verified owners. None of those accounts owns a CIS-8004 agent on the testnet registry `<12802, 0>`.
+
+The voucher redemption fee on that 25 CCD settlement was 23.540263 CCD, paid by the worker in addition to the settlement. At that fee, a small payment is mostly overhead. MandateGraph is aimed at higher-value delegated work, where the authorization record is worth the settlement cost. Batching and cheaper settlement are production research, not part of this deployment.
+
+`<13175, 0>` remains the historical v1 contract, including its overspend code `-15`. Select it with `MANDATEGRAPH_DEPLOYMENT=v1`. Do not rerun `deploy.sh` or `deploy_v2.sh --execute`; each run funds or creates another contract. Verify the recorded instances with `contracts/mandate/verify_v2.sh`. Public identifiers are in [evidence/v2/README.md](evidence/v2/README.md).
+
+If a live node read fails, the dashboard shows the recorded v2 tree and says it is not a fresh query. It does not substitute the v1 contract. Set `MANDATEGRAPH_SNAPSHOT=recorded` to show that tree on purpose, still labeled as recorded evidence.
+
+## Limitations
+
+The contract returned the unspent 75 CCD, and the balance is 0. That is technical reclaimability. The worker also paid a 23.540263 CCD transaction fee to receive the 25 CCD payment, so about 1.46 CCD of that payment remained after the fee. Returning the unspent budget does not refund the fee. At this cost, the deployment fits higher-value delegated work. Batching is production research and is not in this release.
+
+The live tree is one child under one root. Deeper delegation is covered by the contract tests and the model checker. It was not this instance.
+
+CIS-8004 is an application check against registry `<12802, 0>`. These four accounts are not registered, and one identity created all four. The mandate contract does not enforce the registry.
+
+The dashboard's git audit hashes the committed contract sources. That digest is not the evidence hash in the voucher settlement.
 
 Official Concordium docs: [Smart Contracts Quick Start](https://docs.concordium.com/en/mainnet/docs/smart-contracts/guides/quick-start.html) and [Agent Registry](https://docs.concordium.com/en/mainnet/technical-reference/agent-registry/index.html). Never use mainnet addresses on testnet.

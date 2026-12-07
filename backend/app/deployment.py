@@ -3,7 +3,7 @@
 `<13175, 0>` is the historical v1 instance. `<13269, 0>` is the verifiable v2
 instance. `DeploymentConfig` binds network, contract, module, protocol version,
 schema, deployment block, and canonical roles so those records cannot be mixed.
-The default loader still returns the v1 instance.
+The default loader returns the v2 instance. `MANDATEGRAPH_DEPLOYMENT=v1` selects the historical one.
 """
 
 from __future__ import annotations
@@ -198,13 +198,70 @@ V1_DEPLOYMENT = DeploymentConfig(
 )
 
 
+def explorer_contract_url(index: int, subindex: int = 0) -> str:
+    return (
+        "https://testnet.ccdscan.io/?dcount=1&dentity=contract"
+        f"&dcontractAddressIndex={index}&dcontractAddressSubIndex={subindex}"
+    )
+
+
+def public_contract(cfg: "DeploymentConfig") -> dict:
+    """Deployment facts the API and dashboard may show. No keys and no local paths."""
+    return {
+        "index": cfg.contract_index,
+        "subindex": cfg.contract_subindex,
+        "name": cfg.contract_name,
+        "module": cfg.module_ref,
+        "protocol_version": cfg.protocol_version,
+        "network": cfg.network,
+        "network_id": cfg.network_id,
+        "roles": dict(cfg.roles),
+        "explorer": explorer_contract_url(cfg.contract_index, cfg.contract_subindex),
+        "historical": cfg.protocol_version == "v1",
+    }
+
+
+V2_DEPLOYMENT = DeploymentConfig(
+    network="testnet",
+    network_id=2,
+    endpoint="https://grpc.testnet.concordium.com:20000",
+    contract_index=V2_CONTRACT["index"],
+    contract_subindex=V2_CONTRACT["subindex"],
+    contract_name=V2_CONTRACT["name"],
+    protocol_version="v2",
+    module_ref=V2_CONTRACT["module"],
+    schema_path=REPO / "contracts" / "mandate" / ".deploy-v2" / "schema.bin",
+    deployment_block_height=V2_CONTRACT["init_height"],
+    deployment_block_hash=V2_CONTRACT["init_block"],
+    roles={
+        "owner": V2_CONTRACT["owner"],
+        "orchestrator": V2_CONTRACT["orchestrator"],
+        "worker": V2_CONTRACT["worker"],
+        "evaluator": V2_CONTRACT["evaluator"],
+    },
+)
+
+V2_SETTLEMENT = {
+    "hash": "5c5a9f618e45abf01d42580388a4d34290a26d0b503ad0a4c2fb9ad962b9ea1d",
+    "mandate_id": 2,
+    "operation": 1,
+    "cost": 25_000_000,
+    "receipt": "13b0b14fbb6f5c3f4bec14b4213a4fa1a83fcbbbe3cfab1445e5cbc7b1917a8b",
+    "evidence": "9acd5510a16e777288e1103726ee8e5c966d325d9b214b1fd0c264bf6f9ac224",
+    "paid_to": V2_CONTRACT["worker"],
+    "evaluator": V2_CONTRACT["evaluator"],
+    "via_voucher": True,
+    "fee_micro_ccd": 23_540_263,
+}
+
+
 def load_deployment(
     path: Path | None = None,
     *,
     env: dict[str, str] | None = None,
     allow_mainnet: bool = False,
 ) -> DeploymentConfig:
-    """Load the authoritative deployment manifest or default to the recorded v1 testnet deployment."""
+    """Load a manifest file, or the recorded v2 deployment. `v1` and `historical` select `<13175, 0>`."""
     source_env = os.environ if env is None else env
     manifest_path = path
     if manifest_path is None:
@@ -212,7 +269,12 @@ def load_deployment(
         if raw:
             manifest_path = Path(raw)
     if manifest_path is None:
-        return V1_DEPLOYMENT
+        choice = source_env.get("MANDATEGRAPH_DEPLOYMENT", "v2").strip().lower()
+        if choice in ("v1", "historical"):
+            return V1_DEPLOYMENT
+        if choice in ("", "v2"):
+            return V2_DEPLOYMENT
+        raise ValueError(f"unsupported MANDATEGRAPH_DEPLOYMENT {choice!r}")
     data = json.loads(manifest_path.read_text(encoding="utf-8"))
     return DeploymentConfig.from_dict(data, allow_mainnet=allow_mainnet)
 

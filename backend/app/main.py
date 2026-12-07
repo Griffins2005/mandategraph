@@ -8,7 +8,8 @@ from app.allocate import PARENT_SCOPE, ROOT_BUDGET, reserve
 from app.attacks import run_attacks
 from app.blockchain.events import Authority, load_authority
 from app.chain import Snapshot, load_snapshot
-from app.deployment import CONTRACT, EVALUATOR, OWNER, TRANSACTIONS
+from app.deployment import EVALUATOR, OWNER, load_deployment, public_contract, recorded_receipts
+from app.identity.registry import delegation_gate, public_sample, verify_roles
 from app.policy import ancestor_status, authorize, closed_workflow, invariants
 from app.preview import (
     preview_close,
@@ -18,11 +19,16 @@ from app.preview import (
     preview_root,
     preview_settlement,
 )
-from app.report import SETTLEMENT_TX, review_settlement, transaction_text
+from app.report import SETTLEMENT_TX, recorded_v2_evidence, review_settlement, transaction_text
+from app.story import execution_story
 
 app = FastAPI(
     title="MandateGraph",
-    description="Reads contract 13175 on Concordium testnet and previews every entrypoint. A preview is not final authorization and does not submit a transaction.",
+    description=(
+        "Default demonstration is Concordium testnet contract <13269, 0>, the closed v2 deployment. "
+        "Historical <13175, 0> is selected with MANDATEGRAPH_DEPLOYMENT=v1. "
+        "A preview is not final authorization and does not submit a transaction."
+    ),
 )
 
 
@@ -48,6 +54,14 @@ def _decision(result: tuple[bool, str], *, cached: bool, block: str = "") -> dic
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _owner() -> str:
+    return load_deployment().roles.get("owner", OWNER)
+
+
+def _evaluator() -> str:
+    return load_deployment().roles.get("evaluator", EVALUATOR)
 
 
 class ChildRequest(BaseModel):
@@ -108,7 +122,7 @@ class MandateAction(BaseModel):
 @app.get("/")
 def index() -> dict:
     return {
-        "contract": CONTRACT,
+        "contract": public_contract(load_deployment()),
         "endpoints": [
             "GET /health",
             "GET /contract",
@@ -117,6 +131,8 @@ def index() -> dict:
             "GET /mandates/{mandate_id}",
             "GET /verify",
             "GET /evidence",
+            "GET /story",
+            "GET /identity",
             "GET /attacks",
             "POST /allocate",
             "POST /authorize",
@@ -138,12 +154,37 @@ def health() -> dict:
 
 @app.get("/contract")
 def contract() -> dict:
-    return CONTRACT
+    return public_contract(load_deployment())
 
 
 @app.get("/transactions")
 def transactions() -> dict:
-    return {"transactions": TRANSACTIONS}
+    cfg = load_deployment()
+    return {
+        "contract": {"index": cfg.contract_index, "subindex": cfg.contract_subindex},
+        "protocol_version": cfg.protocol_version,
+        "source": "recorded",
+        "transactions": recorded_receipts(cfg.contract_index),
+    }
+
+
+@app.get("/story")
+def story() -> dict:
+    return execution_story()
+
+
+@app.get("/identity")
+def identity() -> dict:
+    cfg = load_deployment()
+    body = verify_roles(cfg.roles)
+    body["contract"] = {"index": cfg.contract_index, "subindex": cfg.contract_subindex}
+    body["sample"] = public_sample()
+    body["note"] = (
+        "CIS-8004 is checked in the application against Concordium's hosted testnet registry. "
+        "The mandate contract does not enforce it. A recorded settlement is not a registry proof. "
+        "The sample agent is a public registry record and is not one of the mandate accounts."
+    )
+    return body
 
 
 @app.get("/attacks")
@@ -165,8 +206,10 @@ def mandate(mandate_id: int, snapshot: Snapshot = Depends(current_snapshot)) -> 
 
 
 @app.get("/evidence")
-def evidence(text: str = Depends(current_settlement_text)) -> dict:
-    return review_settlement(text)
+def evidence() -> dict:
+    if load_deployment().protocol_version == "v2":
+        return recorded_v2_evidence()
+    return review_settlement(transaction_text(SETTLEMENT_TX))
 
 
 @app.get("/verify")
@@ -199,7 +242,7 @@ def authorize_settle(body: SettleRequest, snapshot: Snapshot = Depends(current_s
 @app.post("/register")
 def register_agent(body: RegisterRequest, authority: Authority = Depends(current_authority)) -> dict:
     return _decision(
-        preview_register(body.sender, body.agent, OWNER, set(authority.agents)),
+        preview_register(body.sender, body.agent, _owner(), set(authority.agents)),
         cached=authority.cached,
     )
 
@@ -213,7 +256,7 @@ def create_root(body: RootRequest, authority: Authority = Depends(current_author
             body.scope,
             body.budget,
             body.expires,
-            OWNER,
+            _owner(),
             set(authority.agents),
             _now(),
         ),
@@ -227,6 +270,9 @@ def delegate(
     snapshot: Snapshot = Depends(current_snapshot),
     authority: Authority = Depends(current_authority),
 ) -> dict:
+    refused = delegation_gate(body.holder, set(authority.agents))
+    if refused is not None:
+        return _decision(refused, cached=snapshot.cached or authority.cached, block=snapshot.block)
     return _decision(
         preview_delegate(
             body.sender,
@@ -253,7 +299,7 @@ def settle_payment(
     return _decision(
         preview_settlement(
             body.sender,
-            EVALUATOR,
+            _evaluator(),
             body.mandate_id,
             body.operation,
             body.cost,
@@ -270,7 +316,7 @@ def settle_payment(
 @app.post("/revocations")
 def revoke(body: MandateAction, snapshot: Snapshot = Depends(current_snapshot)) -> dict:
     return _decision(
-        preview_revoke(body.sender, body.mandate_id, snapshot.mandates, OWNER),
+        preview_revoke(body.sender, body.mandate_id, snapshot.mandates, _owner()),
         cached=snapshot.cached,
         block=snapshot.block,
     )
@@ -279,7 +325,7 @@ def revoke(body: MandateAction, snapshot: Snapshot = Depends(current_snapshot)) 
 @app.post("/closures")
 def close(body: MandateAction, snapshot: Snapshot = Depends(current_snapshot)) -> dict:
     return _decision(
-        preview_close(body.sender, body.mandate_id, snapshot.mandates, OWNER, _now()),
+        preview_close(body.sender, body.mandate_id, snapshot.mandates, _owner(), _now()),
         cached=snapshot.cached,
         block=snapshot.block,
     )

@@ -1,0 +1,18 @@
+{
+  "on_chain_module": "bef440e55c7aade446b1e16a884b917b56db36041e4acc115da77f3c0c22d598",
+  "local_files": [
+    {
+      "path": "contracts/mandate/.deploy-v2/mandate.wasm.v1",
+      "gitignored": true,
+      "sha256": "bef440e55c7aade446b1e16a884b917b56db36041e4acc115da77f3c0c22d598",
+      "matches_on_chain_module": true
+    },
+    {
+      "path": "contracts/mandate/mandate.wasm.v1",
+      "gitignored": true,
+      "sha256": "459f60fc2eee939d79ba773e7dd6329d939c4a994a215c3ae6baa0c700c104c8",
+      "matches_on_chain_module": false
+    }
+  ],
+  "note": "The matching Wasm is local build output and is not committed. A clean checkout can compare a rebuilt artifact to the module reference. It cannot hash a file that is not in git."
+}

@@ -1,0 +1,23 @@
+{
+  "network": "testnet",
+  "network_id": 2,
+  "endpoint": "https://grpc.testnet.concordium.com:20000",
+  "contract": {
+    "index": 13269,
+    "subindex": 0,
+    "name": "mandategraph_v2"
+  },
+  "protocol_version": "v2",
+  "module_ref": "bef440e55c7aade446b1e16a884b917b56db36041e4acc115da77f3c0c22d598",
+  "schema_path": "contracts/mandate/.deploy-v2/schema.bin",
+  "deployment_block": {
+    "height": 51762740,
+    "hash": "771e2e161977e35213fdbb732ad1f8995ec4bbbceb34f34654759c1470a823e6"
+  },
+  "roles": {
+    "owner": "3N1BvFQw3cHhVxxe3fgAbA3LZtTRMZhx4WhEJpwJjXyG837Gcg",
+    "orchestrator": "3xeGRMBd3JtS7MXJVz3v4SyxN6ax8mwdcDL4w8pZyKqHuHXa5E",
+    "worker": "32YbTAHTmUrm2KcVF9NkweZNHufH6NipYGQMwS49BKHWy8XXgs",
+    "evaluator": "396JdNWDzNvxkdrxfkGiVqmD2G2CFqRj8du8zAYFVhpLhmeweF"
+  }
+}

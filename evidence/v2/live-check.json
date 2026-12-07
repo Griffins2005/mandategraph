@@ -1,0 +1,36 @@
+{
+  "source": "mandate-indexer snapshot --contract 13269",
+  "live_query": true,
+  "queried_on": "2026-12-07",
+  "block": "3bd5d4b8f62cb3e41b3d4bf14db7576157f4de905ef442a4ab66456b27e53efa",
+  "contract": {"index": 13269, "subindex": 0},
+  "module": "bef440e55c7aade446b1e16a884b917b56db36041e4acc115da77f3c0c22d598",
+  "owner": "3N1BvFQw3cHhVxxe3fgAbA3LZtTRMZhx4WhEJpwJjXyG837Gcg",
+  "balance_micro_ccd": 0,
+  "total_funded": 100000000,
+  "total_settled": 25000000,
+  "total_refunded": 75000000,
+  "mandates": [
+    {
+      "id": 1,
+      "holder": "3xeGRMBd3JtS7MXJVz3v4SyxN6ax8mwdcDL4w8pZyKqHuHXa5E",
+      "closed": true,
+      "revoked": true,
+      "spent": 25000000,
+      "refunded": 75000000,
+      "contract_available": 0
+    },
+    {
+      "id": 2,
+      "holder": "32YbTAHTmUrm2KcVF9NkweZNHufH6NipYGQMwS49BKHWy8XXgs",
+      "parent": 1,
+      "closed": true,
+      "revoked": false,
+      "spent": 25000000,
+      "refunded": 0,
+      "contract_available": 35000000,
+      "spendable_available": 0
+    }
+  ],
+  "note": "This is one finalized-block read after the recorded close. The closed child still reports available 35000000 from the contract formula, which ignores the closed flag. That remainder cannot be spent. The dashboard reports spendable available 0."
+}

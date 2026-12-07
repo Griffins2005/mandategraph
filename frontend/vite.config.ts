@@ -4,6 +4,8 @@ import { loadAttacks } from "./server/attacks.mjs";
 import { allocate } from "./server/allocate.mjs";
 import { loadEvidence } from "./server/evidence.mjs";
 import { loadGraph } from "./server/graph.mjs";
+import { loadIdentity } from "./server/identity.mjs";
+import { loadStory } from "./server/story.mjs";
 import { preview } from "./server/preview.mjs";
 import { runWorkflow } from "./server/workflow.mjs";
 
@@ -81,6 +83,28 @@ export default defineConfig({
           }
           try {
             const body = await runWorkflow();
+            res.setHeader("content-type", "application/json");
+            res.end(JSON.stringify(body));
+          } catch (error) {
+            res.statusCode = 500;
+            res.setHeader("content-type", "application/json");
+            res.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }));
+          }
+        });
+        server.middlewares.use("/api/story", async (_req, res) => {
+          try {
+            const body = await loadStory();
+            res.setHeader("content-type", "application/json");
+            res.end(JSON.stringify(body));
+          } catch (error) {
+            res.statusCode = 500;
+            res.setHeader("content-type", "application/json");
+            res.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }));
+          }
+        });
+        server.middlewares.use("/api/identity", async (_req, res) => {
+          try {
+            const body = await loadIdentity();
             res.setHeader("content-type", "application/json");
             res.end(JSON.stringify(body));
           } catch (error) {

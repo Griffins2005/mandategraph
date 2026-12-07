@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import subprocess
 import sys
@@ -9,7 +10,10 @@ from pathlib import Path
 
 from app.deployment import (
     CONTRACT,
+    V2_CONTRACT,
+    V2_SETTLEMENT,
     DeploymentConfig,
+    explorer_contract_url,
     load_deployment,
     recorded_receipts,
     verify_snapshot_matches_deployment,
@@ -41,6 +45,7 @@ class Snapshot:
     contract_subindex: int = CONTRACT["subindex"]
     module: str = CONTRACT["module"]
     totals: dict | None = None
+    note: str = ""
 
 
 def strip_ansi(text: str) -> str:
@@ -153,11 +158,87 @@ _cached: Snapshot | None = None
 _cached_at = 0.0
 
 
+def recorded_v2_snapshot(live_error: str) -> Snapshot:
+    """Closed v2 tree from the finalized testnet record, labeled as such."""
+    owner = V2_CONTRACT["owner"]
+    orchestrator = V2_CONTRACT["orchestrator"]
+    worker = V2_CONTRACT["worker"]
+    evaluator = V2_CONTRACT["evaluator"]
+    expires = "2027-01-05T19:24:40Z"
+    return Snapshot(
+        balance=0,
+        mandates=[
+            {
+                "id": 1,
+                "parent": None,
+                "issuer": owner,
+                "holder": orchestrator,
+                "evaluator": evaluator,
+                "scope": 3,
+                "budget": 100_000_000,
+                "spent": 25_000_000,
+                "refunded": 75_000_000,
+                "allocated": 0,
+                "available": 0,
+                "expires": expires,
+                "claim_grace_ms": 15000,
+                "delegable": True,
+                "revoked": True,
+                "closed": True,
+            },
+            {
+                "id": 2,
+                "parent": 1,
+                "issuer": orchestrator,
+                "holder": worker,
+                "evaluator": evaluator,
+                "scope": 1,
+                "budget": 60_000_000,
+                "spent": V2_SETTLEMENT["cost"],
+                "refunded": 0,
+                "allocated": 0,
+                "available": 0,
+                "expires": expires,
+                "claim_grace_ms": 15000,
+                "delegable": False,
+                "revoked": False,
+                "closed": True,
+            },
+        ],
+        block="1f9ac0068badfa9d1f9706f317e837785a5f73b5857d75f9b9a9841193e06a87",
+        version="v2",
+        source="recorded-v2",
+        contract_index=V2_CONTRACT["index"],
+        contract_subindex=0,
+        module=V2_CONTRACT["module"],
+        totals={"total_funded": 100_000_000, "total_settled": 25_000_000, "total_refunded": 75_000_000, "network_id": 2},
+        note=(
+            "Recorded finalized state for <13269, 0>. Not a fresh node query. Selected with MANDATEGRAPH_SNAPSHOT=recorded."
+            if live_error == "MANDATEGRAPH_SNAPSHOT=recorded"
+            else f"Recorded finalized state for <13269, 0>. Not a fresh node query. Live read failed: {live_error}"
+        ),
+    )
+
+
 def load_snapshot() -> Snapshot:
     global _cached, _cached_at
+    if os.environ.get("MANDATEGRAPH_SNAPSHOT", "").strip().lower() == "recorded":
+        cfg = load_deployment()
+        if cfg.contract_index != V2_CONTRACT["index"]:
+            raise ValueError("MANDATEGRAPH_SNAPSHOT=recorded is only defined for the v2 deployment")
+        snapshot = recorded_v2_snapshot("MANDATEGRAPH_SNAPSHOT=recorded")
+        _cached = snapshot
+        _cached_at = time.time()
+        return snapshot
     if _cached is not None and time.time() - _cached_at < 20:
         return replace(_cached, cached=True)
-    snapshot = _read_snapshot()
+    try:
+        snapshot = _read_snapshot()
+    except Exception as error:
+        cfg = load_deployment()
+        if cfg.contract_index != V2_CONTRACT["index"]:
+            raise
+        snapshot = recorded_v2_snapshot(str(error))
     _cached = snapshot
     _cached_at = time.time()
     return snapshot
@@ -188,7 +269,7 @@ def _read_snapshot(run=None, deployment: DeploymentConfig | None = None) -> Snap
                 totals=data.get("totals"),
             )
         run = _run
-    schema = cfg.schema_path if deployment is not None else SCHEMA
+    schema = cfg.schema_path
     if not schema.is_file():
         raise FileNotFoundError(f"Missing schema at {schema}")
     block = finalized_block(run([*GRPC, "consensus", "status"]))
@@ -244,6 +325,8 @@ def graph_payload(snapshot: Snapshot) -> dict:
             if key in copied:
                 copied[key] = str(copied[key])
         mandates.append(copied)
+    cfg = load_deployment()
+    roles = dict(cfg.roles) if cfg.contract_index == snapshot.contract_index else {}
     return {
         "version": snapshot.version,
         "source": snapshot.source,
@@ -253,14 +336,14 @@ def graph_payload(snapshot: Snapshot) -> dict:
         "balance": str(snapshot.balance),
         "mandates": mandates,
         "receipts": recorded_receipts(snapshot.contract_index),
+        "explorer": explorer_contract_url(snapshot.contract_index, snapshot.contract_subindex),
+        "roles": roles,
+        "note": snapshot.note,
     }
 
 
 def main() -> None:
-    from app.blockchain.events import verified_history
-
     payload = graph_payload(load_snapshot())
-    payload["receipts"] = verified_history()
     json.dump(payload, sys.stdout)
     sys.stdout.write("\n")
 

@@ -24,7 +24,7 @@ After applying minimal fixes and regression tests for all 6 items, **no violatio
 - **160** randomized multi-actor differential Wasm fuzz traces (~7,200+ Wasm transactions),
 - **448,401** reachable states, **682,488** transitions, and **226,850** constructive reclaim-liveness proofs in an independent bounded exhaustive BFS model checker (`audit/model_check.py`),
 - **8/8 (100.0%)** security mutants killed by `audit/mutate_contract.py`,
-- **19** Python reference ledger tests, **87** backend tests, **4** Rust indexer codec tests, and **live Concordium testnet gRPC v2 replay** of `<13175, 0>` and `<13269, 0>`.
+- **19** Python reference ledger tests, **100** backend tests, **4** Rust indexer codec tests, and **live Concordium testnet gRPC v2 replay** of `<13175, 0>` and `<13269, 0>`.
 
 **Residual qualification:** Core financial conservation, authority non-amplification, replay resistance, and bounded reclamation hold under Concordium account authentication and evaluator honesty within budget/scope. v1 `<13175, 0>` and verifiable v2 `<13269, 0>` are both closed at `0 CCD`. The v2 proof used four distinct accounts from one identity, so it separates addresses and does not show four independent owners. An evaluator that colludes with a worker can still settle up to the mandate's bounded budget and scope, because deliverable quality is attested off-chain. The 128-descendant griefing bound was not the tree that ran on testnet.
 
@@ -210,6 +210,7 @@ The 160-trace differential Wasm fuzzer is effective at catching state-accounting
 
 1. **Completed (Code & Tests):** All 5 confirmed findings (`AUD-01`..`AUD-05`) and the mutation-discovered test gap (`MUT-01`) have been fixed minimally with regression tests and CI integration (`.github/workflows/ci.yml` now also runs `audit/model_check.py`).
 2. **Done on testnet:** `<13269, 0>` is the verifiable four-account v2 deployment. `mandate-indexer` replay `51762740..=51763247` reconciled with no mismatches and a `0 CCD` balance. See [docs/execution-validation.md](execution-validation.md).
+3. **CI stays offline:** `.github/workflows/ci.yml` checks the v2 Wasm module, the **6** indexer tests, the reference ledger, the model checker, the **100** backend tests (including the recorded `<13269, 0>` evidence), and the dashboard build. It asserts the default deployment is `<13269, 0>` and that `evidence/v2` is present. It does not deploy, broadcast, or query a node.
 
 ---
 

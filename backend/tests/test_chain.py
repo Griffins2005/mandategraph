@@ -3,7 +3,6 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -62,8 +61,11 @@ class ChainReadTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             fake_schema = Path(directory) / "schema.bin"
             fake_schema.write_bytes(b"\x00")
-            with patch.object(chain, "SCHEMA", fake_schema):
-                snapshot = _read_snapshot(run)
+            from dataclasses import replace
+
+            from app.deployment import load_deployment
+
+            snapshot = _read_snapshot(run, deployment=replace(load_deployment(), schema_path=fake_schema))
         self.assertEqual(snapshot.balance, 0)
         self.assertEqual(len(snapshot.mandates), 1)
         self.assertEqual(paths[0], paths[1])
@@ -176,6 +178,30 @@ class ChainReadTests(unittest.TestCase):
     def test_balance_uses_integer_microccd(self):
         self.assertEqual(parse_balance("Balance: 0.000000 CCD\n"), 0)
         self.assertEqual(parse_balance("Balance: 75.500000 CCD\n"), 75_500_000)
+
+    def test_a_failed_live_read_stays_on_recorded_v2(self):
+        def boom(run=None, deployment=None):
+            raise RuntimeError("node down")
+
+        original = chain._read_snapshot
+        chain._cached = None
+        chain._cached_at = 0.0
+        chain._read_snapshot = boom
+        try:
+            snapshot = chain.load_snapshot()
+        finally:
+            chain._read_snapshot = original
+            chain._cached = None
+            chain._cached_at = 0.0
+        self.assertEqual(snapshot.contract_index, 13269)
+        self.assertEqual(snapshot.source, "recorded-v2")
+        self.assertIn("node down", snapshot.note)
+        payload = graph_payload(snapshot)
+        self.assertIn("dcontractAddressIndex=13269", payload["explorer"])
+        self.assertNotIn("13175", payload["explorer"])
+        hashes = {item["hash"] for item in payload["receipts"]}
+        self.assertIn("5c5a9f618e45abf01d42580388a4d34290a26d0b503ad0a4c2fb9ad962b9ea1d", hashes)
+        self.assertNotIn("a819c68331c04bface3fa93a84329d503420b928995da2d5a31f093ebd295ff4", hashes)
 
 
 if __name__ == "__main__":

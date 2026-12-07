@@ -13,10 +13,18 @@ def _by_id(mandates: list[dict]) -> dict[int, dict]:
 
 
 def invariants(snapshot) -> list[dict]:
+    v2 = getattr(snapshot, "version", "v1") == "v2"
     checks = []
     for mandate in snapshot.mandates:
-        committed = mandate["spent"] + mandate["allocated"]
-        ok = committed <= mandate["budget"] and mandate["available"] == mandate["budget"] - committed
+        refunded = int(mandate.get("refunded") or 0)
+        if v2:
+            committed = mandate["spent"] + refunded + mandate["allocated"]
+            raw = mandate["budget"] - mandate["spent"] - refunded - mandate["allocated"]
+            expected = 0 if mandate.get("closed") else raw
+            ok = committed <= mandate["budget"] and mandate["available"] == expected
+        else:
+            committed = mandate["spent"] + mandate["allocated"]
+            ok = committed <= mandate["budget"] and mandate["available"] == mandate["budget"] - committed
         checks.append(
             {
                 "name": f"mandate {mandate['id']} conserves its budget",
@@ -27,7 +35,8 @@ def invariants(snapshot) -> list[dict]:
     derived = 0
     for mandate in snapshot.mandates:
         if mandate["parent"] is None:
-            derived += mandate["budget"] - mandate["spent"]
+            refunded = int(mandate.get("refunded") or 0) if v2 else 0
+            derived += mandate["budget"] - mandate["spent"] - refunded
         elif not mandate["closed"]:
             derived -= mandate["spent"]
     checks.append(
@@ -40,7 +49,53 @@ def invariants(snapshot) -> list[dict]:
     return checks
 
 
+def _closed_v2(snapshot) -> list[dict]:
+    found = _by_id(snapshot.mandates)
+    root = found.get(1)
+    child = found.get(2)
+    checks = [
+        {
+            "name": "contract refunded",
+            "ok": snapshot.balance == 0,
+            "detail": f"balance {snapshot.balance}",
+        }
+    ]
+    if root is None or child is None:
+        checks.append({"name": "deployment mandates present", "ok": False, "detail": "mandate 1 or 2 is missing"})
+        return checks
+    refunded = int(root.get("refunded") or 0)
+    checks.extend(
+        [
+            {
+                "name": "root resolved",
+                "ok": (
+                    root["closed"]
+                    and root["revoked"]
+                    and root["allocated"] == 0
+                    and root["spent"] + refunded == root["budget"]
+                    and refunded == 75_000_000
+                ),
+                "detail": f"settled {root['spent']}, refunded {refunded}",
+            },
+            {
+                "name": "child payment kept",
+                "ok": (
+                    child["closed"]
+                    and child["parent"] == 1
+                    and child["spent"] == SETTLED
+                    and child["budget"] == CHILD_BUDGET
+                    and child["available"] == 0
+                ),
+                "detail": f"spent {child['spent']} of budget {child['budget']}",
+            },
+        ]
+    )
+    return checks
+
+
 def closed_workflow(snapshot) -> list[dict]:
+    if getattr(snapshot, "version", "v1") == "v2":
+        return _closed_v2(snapshot)
     found = _by_id(snapshot.mandates)
     root = found.get(1)
     child = found.get(2)

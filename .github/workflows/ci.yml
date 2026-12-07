@@ -1,13 +1,22 @@
 name: CI
 
+# Offline checks for the current product, Concordium testnet contract <13269, 0>.
+# These jobs do not deploy, broadcast, or query a node. Historical <13175, 0>
+# is covered only by tests that set MANDATEGRAPH_DEPLOYMENT=v1. The recorded
+# bundle in evidence/v2 is checked by the backend suite. A clean checkout does
+# not need the gitignored contracts/mandate/.deploy-v2/ directory.
+
 on:
   push:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   rust-contract:
-    name: Rust Wasm contract, invariants, and stateful fuzzer
+    name: v2 Wasm contract
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -20,44 +29,79 @@ jobs:
       - name: Clippy
         working-directory: contracts/mandate
         run: cargo clippy --all-targets -- -D warnings
-      - name: Build Wasm and run invariants + differential fuzzer
+      - name: Build Wasm and run invariants and stateful fuzzer
         working-directory: contracts/mandate
         run: cargo concordium test --out mandate.wasm.v1
 
   rust-indexer:
-    name: Rust gRPC v2 event indexer and verifier
+    name: gRPC v2 indexer, offline
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
-      - name: Clippy and unit tests
+      - name: Clippy and codec tests
         working-directory: indexer
         run: |
           cargo clippy --all-targets -- -D warnings
           cargo test
+        # cargo test does not dial a node. The CLI default contract is 13269.
+        # locate with no --version decodes protocol v2.
 
   python-and-backend:
-    name: Reference ledger and backend tests
+    name: v2 ledger, model checker, and backend
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Default deployment is recorded v2
+        working-directory: backend
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+
+          os.environ.pop("MANDATEGRAPH_DEPLOYMENT", None)
+          os.environ.pop("MANDATEGRAPH_DEPLOYMENT_FILE", None)
+          os.environ.pop("MANDATEGRAPH_SNAPSHOT", None)
+          from app.deployment import load_deployment
+
+          cfg = load_deployment()
+          if (cfg.contract_index, cfg.contract_subindex, cfg.protocol_version) != (13269, 0, "v2"):
+              raise SystemExit(
+                  f"default deployment is <{cfg.contract_index}, {cfg.contract_subindex}> {cfg.protocol_version}"
+              )
+          root = Path.cwd().parent
+          required = [
+              "evidence/v2/README.md",
+              "evidence/v2/deployment.json",
+              "evidence/v2/settlement.json",
+              "evidence/v2/story.json",
+              "evidence/v2/registry.json",
+              "evidence/v2/module.json",
+              "evidence/v2/live-check.json",
+              "evidence/v2/replay-check.json",
+          ]
+          missing = [name for name in required if not (root / name).is_file()]
+          if missing:
+              raise SystemExit("missing evidence: " + ", ".join(missing))
+          print("default <13269, 0> protocol v2; evidence/v2 present")
+          PY
       - name: Reference ledger tests
         run: python -m unittest discover -s tests -v
       - name: Independent bounded BFS model checker
         run: python audit/model_check.py
-      - name: Backend tests
+      - name: Backend tests, including the recorded v2 bundle
         working-directory: backend
         run: |
           pip install -r requirements.txt
           python -m unittest discover -s tests -v
 
   frontend:
-    name: Frontend typecheck and build
+    name: Dashboard typecheck and build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
