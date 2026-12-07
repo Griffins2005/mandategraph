@@ -1,0 +1,114 @@
+{
+  "git_head": "9156dfb5011241c0d0d6dece894e16c9cd9df2a2",
+  "note": "git_head is the current commit. The working tree on top of it is not part of that object. This file was generated locally and is not itself a CI artifact.",
+  "chain_submitted_by_this_report": false,
+  "registry_checked_during_settlement": false,
+  "live_delegation_depth": 1,
+  "deeper_delegation": "Covered by the contract tests and the model checker. Not the tree that ran on <13269, 0>.",
+  "steps": [
+    {
+      "n": 1,
+      "name": "Commission",
+      "ok": true,
+      "hash": "e0e4f23182c83217f1bedb820198a4cd4965da90fd831cd600b9e5b101102224",
+      "summary": "Root funded with 100 CCD",
+      "detail": "13.774007 CCD"
+    },
+    {
+      "n": 2,
+      "name": "Delegate to the worker",
+      "ok": true,
+      "hash": "c25d4c12f944033e340aecbdbdcb52d1cf6c20fd4e59aa4aeb9e84b4a6adcbe4",
+      "summary": "Child reserved 60 CCD",
+      "detail": "17.222782 CCD"
+    },
+    {
+      "n": 3,
+      "name": "Identity",
+      "ok": true,
+      "hash": "",
+      "summary": "Orchestrator and worker were registered accounts",
+      "detail": "CIS-8004 was not checked. The four accounts came from one identity."
+    },
+    {
+      "n": 4,
+      "name": "Voucher settlement",
+      "ok": true,
+      "hash": "5c5a9f618e45abf01d42580388a4d34290a26d0b503ad0a4c2fb9ad962b9ea1d",
+      "summary": "Paid 25 CCD on mandate 2 by voucher",
+      "detail": "23.540263 CCD"
+    },
+    {
+      "n": 5,
+      "name": "Overspend rejected",
+      "ok": false,
+      "hash": "c738d8528312696f201841a2b6e9e9009c74fb7d3c6dcc102b0f1568150ccf14",
+      "summary": "50 CCD overspend rejected",
+      "detail": "BudgetExceeded \u00b7 code -18 \u00b7 7.815114 CCD"
+    },
+    {
+      "n": 6,
+      "name": "Evaluator substitution rejected",
+      "ok": false,
+      "hash": "4c23d84addf7241efa2dbd1af9b1ee4c572dadcb64e6a60201b559d38e22f7ac",
+      "summary": "Evaluator substitution rejected",
+      "detail": "Unauthorized \u00b7 code -4 \u00b7 8.152609 CCD"
+    },
+    {
+      "n": 7,
+      "name": "Voucher replay rejected",
+      "ok": false,
+      "hash": "39f675ebe8e598b6e7470e63bcea711a8065220d031c59b1992ec14ea4775d8c",
+      "summary": "Voucher replay rejected",
+      "detail": "DuplicateReceipt \u00b7 code -25 \u00b7 12.624415 CCD"
+    },
+    {
+      "n": 8,
+      "name": "Premature close rejected",
+      "ok": false,
+      "hash": "2c95ac0be229786988a4bc98548cd321485910bfbb70ca6d45a7510f8c326f83",
+      "summary": "Close inside grace rejected",
+      "detail": "NotClosable \u00b7 code -28 \u00b7 7.097938 CCD"
+    },
+    {
+      "n": 9,
+      "name": "Refund",
+      "ok": true,
+      "hash": "e953c477098c53785b940c9e0f12dec94e65bed8685642d6068aa72d586d6989",
+      "summary": "Root closed, 75 CCD refunded",
+      "detail": "15.598588 CCD"
+    }
+  ],
+  "settlement": {
+    "hash": "5c5a9f618e45abf01d42580388a4d34290a26d0b503ad0a4c2fb9ad962b9ea1d",
+    "cost_micro_ccd": 25000000,
+    "fee_micro_ccd": 23540263,
+    "paid_to": "32YbTAHTmUrm2KcVF9NkweZNHufH6NipYGQMwS49BKHWy8XXgs",
+    "evaluator": "396JdNWDzNvxkdrxfkGiVqmD2G2CFqRj8du8zAYFVhpLhmeweF",
+    "receipt": "13b0b14fbb6f5c3f4bec14b4213a4fa1a83fcbbbe3cfab1445e5cbc7b1917a8b",
+    "evidence": "9acd5510a16e777288e1103726ee8e5c966d325d9b214b1fd0c264bf6f9ac224",
+    "via_voucher": true
+  },
+  "reference_task": {
+    "ok": true,
+    "reason": "verified 5 git blobs at 9156dfb50112 (1198 lines)",
+    "commit": "9156dfb5011241c0d0d6dece894e16c9cd9df2a2",
+    "file_count": 5,
+    "total_bytes": 37838,
+    "unsafe_hits": 0,
+    "evidence_hex": "961700c9b53ac889dafce0889437373936cc2edf120ae45439553e7d15a03fab",
+    "receipt_hex": "bff0a2df8bc9b6de52004e0a9423bca4a51e1c13f8a151d46c8666e680a682f7",
+    "on_chain_evidence": "9acd5510a16e777288e1103726ee8e5c966d325d9b214b1fd0c264bf6f9ac224",
+    "matches_on_chain_evidence": false,
+    "note": "The evaluator re-read git objects at the commissioned commit. This digest is not the evidence hash settled on <13269, 0>."
+  },
+  "reconciliation": {
+    "ok": true,
+    "funded_micro_ccd": 100000000,
+    "settled_micro_ccd": 25000000,
+    "refunded_micro_ccd": 75000000,
+    "balance_micro_ccd": 0,
+    "technical_reclaim": "The contract returned the unspent 75 CCD. The balance is 0.",
+    "economic_reclaim": "The worker paid a 23.540263 CCD transaction fee to receive 25 CCD. About 1.46 CCD of that payment remained after the fee. Returning the unspent budget does not refund that fee."
+  }
+}

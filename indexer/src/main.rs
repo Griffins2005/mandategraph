@@ -31,7 +31,16 @@ use std::{env, str::FromStr, time::Duration};
 use tonic::transport::ClientTlsConfig;
 
 const DEFAULT_ENDPOINT: &str = "https://grpc.testnet.concordium.com:20000";
+const DEFAULT_CONTRACT: &str = "13269";
 const MAX_MANDATES: u64 = 256;
+
+fn protocol_from_flag(flag: Option<&str>) -> Result<ProtocolVersion> {
+    match flag {
+        Some("v2") | None => Ok(ProtocolVersion::V2),
+        Some("v1") => Ok(ProtocolVersion::V1),
+        Some(other) => bail!("unsupported protocol version {other:?}; use v1 or v2"),
+    }
+}
 
 #[derive(Serialize)]
 struct SnapshotOutput {
@@ -754,7 +763,7 @@ async fn main() -> Result<()> {
     }
     let endpoint = flag_value(&args, "--endpoint").unwrap_or_else(|| DEFAULT_ENDPOINT.to_string());
     let index: u64 = flag_value(&args, "--contract")
-        .unwrap_or_else(|| "13175".to_string())
+        .unwrap_or_else(|| DEFAULT_CONTRACT.to_string())
         .parse()?;
     let subindex: u64 = flag_value(&args, "--subindex")
         .unwrap_or_else(|| "0".to_string())
@@ -787,10 +796,7 @@ async fn main() -> Result<()> {
         }
         "locate" => {
             let tx = flag_value(&args, "--tx").context("--tx is required")?;
-            let version = match flag_value(&args, "--version").as_deref() {
-                Some("v2") => ProtocolVersion::V2,
-                _ => ProtocolVersion::V1,
-            };
+            let version = protocol_from_flag(flag_value(&args, "--version").as_deref())?;
             let mut client = connect(&endpoint).await?;
             let out = cmd_locate(&mut client, &tx, version).await?;
             println!("{}", serde_json::to_string_pretty(&out)?);
@@ -798,13 +804,33 @@ async fn main() -> Result<()> {
         _ => {
             eprintln!(
                 "Usage:\n  \
-                 mandate-indexer snapshot [--contract 13175] [--subindex 0] [--endpoint URL]\n  \
-                 mandate-indexer replay   --contract 13175 --from-height H1 --to-height H2 [--endpoint URL]\n  \
-                 mandate-indexer locate   --tx HASH [--version v1|v2] [--endpoint URL]\n  \
-                 mandate-indexer encode   --schema SCHEMA --contract-name NAME (--entrypoint NAME | --init) --parameter-file FILE"
+                 mandate-indexer snapshot [--contract 13269] [--subindex 0] [--endpoint URL]\n  \
+                 mandate-indexer replay   --contract 13269 --from-height H1 --to-height H2 [--endpoint URL]\n  \
+                 mandate-indexer locate   --tx HASH [--version v2] [--endpoint URL]\n  \
+                 mandate-indexer encode   --schema SCHEMA --contract-name NAME (--entrypoint NAME | --init) --parameter-file FILE\n\
+                 Defaults: contract 13269, protocol v2. A historical transaction needs --version v1."
             );
             std::process::exit(2);
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use super::{protocol_from_flag, DEFAULT_CONTRACT};
+    use crate::codec::ProtocolVersion;
+
+    #[test]
+    fn default_contract_is_the_live_v2_instance() {
+        assert_eq!(DEFAULT_CONTRACT, "13269");
+    }
+
+    #[test]
+    fn locate_defaults_to_v2_and_rejects_an_unknown_version() {
+        assert_eq!(protocol_from_flag(None).unwrap(), ProtocolVersion::V2);
+        assert_eq!(protocol_from_flag(Some("v2")).unwrap(), ProtocolVersion::V2);
+        assert_eq!(protocol_from_flag(Some("v1")).unwrap(), ProtocolVersion::V1);
+        assert!(protocol_from_flag(Some("v3")).is_err());
+    }
 }

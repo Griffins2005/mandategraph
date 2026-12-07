@@ -78,7 +78,7 @@ def normalize_mandate(raw: dict) -> dict:
 
 
 def fetch_snapshot(
-    contract_index: int = 13175,
+    contract_index: int = 13269,
     subindex: int = 0,
     endpoint: str = DEFAULT_ENDPOINT,
     binary: Path | None = None,

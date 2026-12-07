@@ -143,4 +143,73 @@ export type Graph = {
   balance: string;
   mandates: Mandate[];
   receipts: Receipt[];
+  explorer?: string;
+  roles?: Record<string, string>;
+  note?: string;
+};
+
+export type IdentityRole = {
+  role: string;
+  account: string;
+  ok: boolean;
+  cis8004_registered: boolean;
+  error?: string;
+};
+
+export type RegistrySample = {
+  token_id: string;
+  owner_account: string;
+  agent_wallet: string;
+  status?: string;
+  owner_matches_wallet: boolean;
+  mandategraph_role: boolean;
+  binding: string;
+  live_query: boolean;
+  note: string;
+};
+
+export type IdentityReport = {
+  ok: boolean;
+  registry: { index: number; subindex: number };
+  roles: IdentityRole[];
+  sample?: RegistrySample;
+  note?: string;
+};
+
+export type StoryStep = {
+  n: number;
+  name: string;
+  ok: boolean;
+  hash: string;
+  summary: string;
+  detail: string;
+};
+
+export type StoryReport = {
+  chain_submitted_by_this_report: boolean;
+  registry_checked_during_settlement: boolean;
+  live_delegation_depth: number;
+  deeper_delegation: string;
+  steps: StoryStep[];
+  settlement: {
+    hash: string;
+    cost_micro_ccd: number;
+    fee_micro_ccd: number;
+    evidence: string;
+    via_voucher: boolean;
+  };
+  reference_task: {
+    ok: boolean;
+    reason: string;
+    commit: string;
+    file_count?: number;
+    evidence_hex: string;
+    matches_on_chain_evidence: boolean;
+    note: string;
+  };
+  reconciliation: {
+    ok: boolean;
+    technical_reclaim: string;
+    economic_reclaim: string;
+  };
 };

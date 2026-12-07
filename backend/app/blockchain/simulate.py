@@ -194,13 +194,17 @@ def simulate_request(
 
 
 def main() -> None:
+    from app.deployment import load_deployment
+
     request = json.loads(sys.argv[1])
+    cfg = load_deployment()
     try:
         body = simulate_request(
             request["path"],
             request.get("body") or {},
-            version=request.get("version", "v1"),
-            contract_name=request.get("contract_name", "mandategraph"),
+            version=request.get("version", cfg.protocol_version),
+            contract_name=request.get("contract_name", cfg.contract_name),
+            schema_path=Path(request["schema"]) if request.get("schema") else cfg.schema_path,
         )
         status = 200
     except (ValueError, OSError, TimeoutError) as error:

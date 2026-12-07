@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 
 from app.chain import extract_json
-from app.deployment import TRANSACTIONS
+from app.deployment import TRANSACTIONS, V2_CONTRACT, V2_SETTLEMENT, load_deployment
 from app.report import transaction_text
 
 REJECT_CODE = re.compile(r"failed with code (-?\d+)")
@@ -120,8 +120,21 @@ _cached: Authority | None = None
 _cached_at = 0.0
 
 
+def recorded_v2_authority() -> Authority:
+    """Agents and the voucher receipt from the recorded `<13269, 0>` transactions.
+
+    This does not query the node and does not use the v1 history.
+    """
+    cfg = load_deployment()
+    agents = frozenset(cfg.roles[name] for name in ("orchestrator", "worker"))
+    receipt = tuple(bytes.fromhex(V2_SETTLEMENT["receipt"]))
+    return Authority(agents, frozenset({receipt}))
+
+
 def load_authority(fetch=None) -> Authority:
     global _cached, _cached_at
+    if fetch is None and load_deployment().contract_index == V2_CONTRACT["index"]:
+        return recorded_v2_authority()
     fetcher = fetch or transaction_text
     if fetch is None and _cached is not None and time.time() - _cached_at < 20:
         return replace(_cached, cached=True)

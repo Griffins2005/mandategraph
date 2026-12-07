@@ -1,0 +1,58 @@
+{
+  "registry": {
+    "index": 12802,
+    "subindex": 0,
+    "network": "testnet",
+    "tool": "https://agent-registry-mcp.concordium.com/mcp"
+  },
+  "enforced_by_mandate_contract": false,
+  "roles": [
+    {
+      "role": "owner",
+      "account": "3N1BvFQw3cHhVxxe3fgAbA3LZtTRMZhx4WhEJpwJjXyG837Gcg",
+      "cis8004_registered": false,
+      "agent_count": 0,
+      "reason": "no CIS-8004 agent owned by this account",
+      "live_query": true
+    },
+    {
+      "role": "orchestrator",
+      "account": "3xeGRMBd3JtS7MXJVz3v4SyxN6ax8mwdcDL4w8pZyKqHuHXa5E",
+      "cis8004_registered": false,
+      "agent_count": 0,
+      "reason": "no CIS-8004 agent owned by this account",
+      "live_query": true
+    },
+    {
+      "role": "worker",
+      "account": "32YbTAHTmUrm2KcVF9NkweZNHufH6NipYGQMwS49BKHWy8XXgs",
+      "cis8004_registered": false,
+      "agent_count": 0,
+      "reason": "no CIS-8004 agent owned by this account",
+      "live_query": true
+    },
+    {
+      "role": "evaluator",
+      "account": "396JdNWDzNvxkdrxfkGiVqmD2G2CFqRj8du8zAYFVhpLhmeweF",
+      "cis8004_registered": false,
+      "agent_count": 0,
+      "reason": "no CIS-8004 agent owned by this account",
+      "live_query": true
+    }
+  ],
+  "sample": {
+    "token_id": "1852",
+    "token_address": "JyP9V26pc9HgzyMdCBsnn",
+    "owner_account": "45GYzCjNUQurQEN8TRmWDjdYhfKJgrusZ6jUGs373NamwjmRh6",
+    "agent_wallet": "45GYzCjNUQurQEN8TRmWDjdYhfKJgrusZ6jUGs373NamwjmRh6",
+    "status": "Active",
+    "owner_matches_wallet": true,
+    "mandategraph_role": false,
+    "binding": "owner account and agent wallet are the same Concordium account",
+    "agent_uri": "https://registry-testnet.modernmiracle.org/agents/1852/.well-known/agent-card.json",
+    "metadata_hash_hex": "8e001d7872023f95f7039c0cf5f0dc170f226d91f65376448b074722fcea10cc",
+    "registered_at": "2026-12-07T00:16:41.033+00:00",
+    "live_query": true,
+    "note": "Public testnet agent. Not a MandateGraph owner, orchestrator, worker, or evaluator."
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "transaction": "5c5a9f618e45abf01d42580388a4d34290a26d0b503ad0a4c2fb9ad962b9ea1d",
+  "mandate_id": 2,
+  "operation": 1,
+  "cost_micro_ccd": 25000000,
+  "fee_micro_ccd": 23540263,
+  "paid_to": "32YbTAHTmUrm2KcVF9NkweZNHufH6NipYGQMwS49BKHWy8XXgs",
+  "evaluator": "396JdNWDzNvxkdrxfkGiVqmD2G2CFqRj8du8zAYFVhpLhmeweF",
+  "receipt": "13b0b14fbb6f5c3f4bec14b4213a4fa1a83fcbbbe3cfab1445e5cbc7b1917a8b",
+  "evidence": "9acd5510a16e777288e1103726ee8e5c966d325d9b214b1fd0c264bf6f9ac224",
+  "via_voucher": true,
+  "signature": "The evaluator signature is inside the finalized transaction. This bundle does not copy signing keys or the signature bytes."
+}

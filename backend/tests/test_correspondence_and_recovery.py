@@ -162,7 +162,8 @@ class DeploymentConfigTests(unittest.TestCase):
                 v2_cfg,
                 require_complete=True,
             )
-        self.assertEqual(load_deployment(env={}).contract_index, V1_DEPLOYMENT.contract_index)
+        self.assertEqual(load_deployment(env={}).contract_index, 13269)
+        self.assertEqual(load_deployment(env={"MANDATEGRAPH_DEPLOYMENT": "v1"}).contract_index, V1_DEPLOYMENT.contract_index)
 
 
 def _deployment(schema: Path, *, contract_index: int = 15000) -> DeploymentConfig:

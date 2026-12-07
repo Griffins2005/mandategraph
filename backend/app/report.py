@@ -112,7 +112,54 @@ def review_settlement(text: str) -> dict:
     }
 
 
+def recorded_v2_evidence() -> dict:
+    """Finalized voucher settlement for `<13269, 0>`. This is not a fresh node query."""
+    from app.deployment import V2_CONTRACT, V2_SETTLEMENT
+
+    fee = V2_SETTLEMENT["fee_micro_ccd"]
+    return {
+        "ok": True,
+        "source": "recorded-v2",
+        "live_query": False,
+        "tx": V2_SETTLEMENT["hash"],
+        "contract": {"index": V2_CONTRACT["index"], "subindex": 0},
+        "settlement": {
+            "mandate_id": V2_SETTLEMENT["mandate_id"],
+            "operation": "read",
+            "cost": V2_SETTLEMENT["cost"],
+            "paid_to": V2_SETTLEMENT["paid_to"],
+            "receipt": V2_SETTLEMENT["receipt"],
+            "evidence": V2_SETTLEMENT["evidence"],
+            "via_voucher": True,
+        },
+        "agents": [
+            {
+                "role": "Worker",
+                "ok": True,
+                "detail": (
+                    "Recorded settleWithVoucher paid 25 CCD to the worker account. "
+                    f"The worker also paid a {fee / 1_000_000:.6f} CCD transaction fee. "
+                    "This is the finalized testnet record, not a fresh node query."
+                ),
+            },
+            {
+                "role": "Evaluator",
+                "ok": True,
+                "detail": (
+                    "The settlement event records via_voucher true. "
+                    "The evaluator signed the voucher; the worker submitted it. "
+                    "CIS-8004 did not check this settlement."
+                ),
+            },
+        ],
+    }
+
+
 def build_report() -> dict:
+    from app.deployment import load_deployment
+
+    if load_deployment().protocol_version == "v2":
+        return recorded_v2_evidence()
     return review_settlement(transaction_text(SETTLEMENT_TX))
 
 

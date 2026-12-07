@@ -1,5 +1,9 @@
 # Deployment
 
+The API and dashboard read Concordium testnet contract `<13269, 0>`. The public record is [evidence/v2/README.md](../evidence/v2/README.md). `<13175, 0>` below is the historical v1 deployment, including overspend code `-15`. `MANDATEGRAPH_DEPLOYMENT=v1` selects it. `MANDATEGRAPH_SNAPSHOT=recorded` shows the recorded v2 tree without a node. A clean checkout does not need the gitignored `contracts/mandate/.deploy-v2/` directory.
+
+## Historical v1 contract `<13175, 0>`
+
 Network: Concordium testnet, `grpc.testnet.concordium.com:20000`.
 
 Contract: `<13175, 0>`, local name `mandategraph`.
@@ -12,7 +16,7 @@ Explorer: https://testnet.ccdscan.io/?dcount=1&dentity=contract&dcontractAddress
 
 Current balance, re-read from the node: **0 CCD**. The tree is closed.
 
-This page is the v1 record. The later verifiable v2 deployment is testnet contract `<13269, 0>`, module `bef440e55c7aade446b1e16a884b917b56db36041e4acc115da77f3c0c22d598`, recorded in [execution-validation.md](execution-validation.md). The reject code `-15` in the table below is the v1 overspend code. On v2 the same rejection is `-18`.
+The reject code `-15` in the table below is the v1 overspend code. On `<13269, 0>` the same rejection is `-18`.
 
 ## Transactions
 
@@ -63,10 +67,10 @@ cd contracts/mandate
 ./verify_v2.sh 13175 51419754 51420441
 ```
 
-The backend reads `<13175, 0>` unless you point it at the v2 manifest:
+The backend reads `<13269, 0>` unless `MANDATEGRAPH_DEPLOYMENT=v1` or `MANDATEGRAPH_DEPLOYMENT_FILE` selects another manifest. The file override is optional and local. The default does not use it.
 
 ```sh
-export MANDATEGRAPH_DEPLOYMENT_FILE="$PWD/contracts/mandate/.deploy-v2/deployment.json"
+export MANDATEGRAPH_SNAPSHOT=recorded
 ```
 
 ## Run

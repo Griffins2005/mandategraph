@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from app.blockchain.events import Authority
 from app.chain import Snapshot
-from app.deployment import OWNER
+from app.deployment import OWNER, V2_DEPLOYMENT
 from app.parameters import encode_concordium_account
 
 OTHER = encode_concordium_account(bytes([0x41]) + b"\x11" * 31)
@@ -94,12 +94,22 @@ class EndpointTests(unittest.TestCase):
 
     def test_catalog_lists_every_route(self):
         body = CLIENT.get("/").json()
-        self.assertEqual(len(body["endpoints"]), 17)
+        self.assertEqual(len(body["endpoints"]), 19)
         self.assertEqual(CLIENT.get("/health").json(), {"ok": True})
-        self.assertEqual(CLIENT.get("/contract").json()["index"], 13175)
-        self.assertEqual(len(CLIENT.get("/transactions").json()["transactions"]), 10)
+        contract = CLIENT.get("/contract").json()
+        self.assertEqual(contract["index"], 13269)
+        self.assertEqual(contract["protocol_version"], "v2")
+        self.assertNotIn("13175", contract["explorer"])
+        transactions = CLIENT.get("/transactions").json()["transactions"]
+        self.assertEqual(len(transactions), 14)
+        self.assertTrue(all(item["hash"] != "a819c68331c04bface3fa93a84329d503420b928995da2d5a31f093ebd295ff4" for item in transactions))
+        self.assertEqual(transactions[6]["detail"], "BudgetExceeded · code -18 · 7.815114 CCD")
+        evidence = CLIENT.get("/evidence").json()
+        self.assertTrue(evidence["ok"])
+        self.assertEqual(evidence["source"], "recorded-v2")
+        self.assertFalse(evidence["live_query"])
+        self.assertTrue(evidence["tx"].startswith("5c5a9f61"))
         self.assertTrue(CLIENT.get("/attacks").json()["ok"])
-        self.assertTrue(CLIENT.get("/evidence").json()["ok"])
 
     def test_mandate_reads(self):
         listed = CLIENT.get("/mandates").json()
@@ -144,24 +154,32 @@ class EndpointTests(unittest.TestCase):
             "budget exceeded",
         )
         fresh = [9] + [0] * 31
-        self.assertTrue(
+        evaluator = V2_DEPLOYMENT.roles["evaluator"]
+        self.assertEqual(
             CLIENT.post(
                 "/settlements",
                 json={"sender": OWNER, "mandate_id": 1, "operation": 1, "cost": 1000, "receipt": fresh},
+            ).json()["reason"],
+            "evaluator required",
+        )
+        self.assertTrue(
+            CLIENT.post(
+                "/settlements",
+                json={"sender": evaluator, "mandate_id": 1, "operation": 1, "cost": 1000, "receipt": fresh},
             ).json()["allowed"]
         )
         replay = [17] + [0] * 31
         self.assertEqual(
             CLIENT.post(
                 "/settlements",
-                json={"sender": OWNER, "mandate_id": 1, "operation": 1, "cost": 1000, "receipt": replay},
+                json={"sender": evaluator, "mandate_id": 1, "operation": 1, "cost": 1000, "receipt": replay},
             ).json()["reason"],
             "duplicate receipt",
         )
         self.assertEqual(
             CLIENT.post(
                 "/settlements",
-                json={"sender": OWNER, "mandate_id": 1, "operation": 1, "cost": 1000, "receipt": [256] + [0] * 31},
+                json={"sender": evaluator, "mandate_id": 1, "operation": 1, "cost": 1000, "receipt": [256] + [0] * 31},
             ).json()["reason"],
             "invalid receipt",
         )

@@ -11,10 +11,24 @@ import {
   type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import type { Allocation, AttackReport, EvidenceReport, Graph, Mandate, WorkflowReport } from "./types";
+import type { Allocation, AttackReport, EvidenceReport, Graph, IdentityReport, Mandate, StoryReport, WorkflowReport } from "./types";
 
-const CONTRACT_URL =
-  "https://testnet.ccdscan.io/?dcount=1&dentity=contract&dcontractAddressIndex=13175&dcontractAddressSubIndex=0";
+function roleLine(graph: Graph) {
+  const roles = graph.roles ?? {};
+  const held = new Map(graph.mandates.map((mandate) => [mandate.holder, mandate.id]));
+  const parts = Object.entries(roles).map(([name, account]) => {
+    const mandateId = held.get(account);
+    if (mandateId) return `${name} holds mandate ${mandateId}`;
+    if (name === "owner") return "owner funded and closed the tree";
+    if (name === "evaluator") return "evaluator signed the voucher";
+    return name;
+  });
+  return parts.join(". ");
+}
+
+function contractUrl(index: number, subindex: number) {
+  return `https://testnet.ccdscan.io/?dcount=1&dentity=contract&dcontractAddressIndex=${index}&dcontractAddressSubIndex=${subindex}`;
+}
 
 function ccd(micro: string | number) {
   const value = BigInt(micro);
@@ -55,7 +69,7 @@ function statusLabel(mandate: Mandate) {
 }
 
 function MandateNode({ data }: NodeProps) {
-  const mandate = data as Mandate & { label: string };
+  const mandate = data as Mandate & { roleName?: string };
   const status = statusLabel(mandate);
   const className = [
     "mandate",
@@ -70,9 +84,10 @@ function MandateNode({ data }: NodeProps) {
       <Handle type="target" position={Position.Left} />
       <p className="eyebrow">
         {mandate.parent === null ? "Root" : "Child"} · id {mandate.id}
+        {mandate.roleName ? ` · ${short(mandate.holder)}` : ""}
         {status ? ` · ${status}` : ""}
       </p>
-      <h2>{short(mandate.holder)}</h2>
+      <h2>{mandate.roleName ? mandate.roleName : short(mandate.holder)}</h2>
       <p className="scope">{scopeLabel(mandate.scope)}</p>
       <div className="track" aria-hidden="true">
         <span style={{ width: `${percent(mandate.spent, mandate.budget)}%` }} />
@@ -236,26 +251,36 @@ const OWNER = "3N1BvFQw3cHhVxxe3fgAbA3LZtTRMZhx4WhEJpwJjXyG837Gcg";
 const FUTURE = "2027-01-01T00:00:00Z";
 const FRESH_RECEIPT = [9, ...Array.from({ length: 31 }, () => 0)];
 
-const PREVIEWS: { name: string; path: string; body: Record<string, unknown> }[] = [
-  {
-    name: "Delegate",
-    path: "/delegations",
-    body: { sender: OWNER, parent: 1, holder: OWNER, scope: 1, budget: 1_000_000, expires: FUTURE },
-  },
-  {
-    name: "Settle",
-    path: "/settlements",
-    body: { sender: OWNER, mandate_id: 2, operation: 1, cost: 1_000_000, receipt: FRESH_RECEIPT },
-  },
-  { name: "Revoke", path: "/revocations", body: { sender: OWNER, mandate_id: 1 } },
-  { name: "Close", path: "/closures", body: { sender: OWNER, mandate_id: 2 } },
-  { name: "Register", path: "/register", body: { sender: OWNER, agent: "new-agent" } },
-  {
-    name: "Create root",
-    path: "/roots",
-    body: { sender: OWNER, holder: OWNER, scope: 3, budget: 1_000_000, expires: FUTURE },
-  },
-];
+function StoryPanel({ story }: { story: StoryReport | null }) {
+  return (
+    <section className="evidence panel">
+      <h2>Execution story</h2>
+      <p className="lede">
+        The live testnet tree delegated once. The git audit is a separate reference task. Its digest is not the voucher
+        evidence, and CIS-8004 did not check the settlement.
+      </p>
+      {story ? (
+        <>
+          <p className={story.reconciliation.ok ? "ok" : "blocked"}>
+            <strong>Chain {story.reconciliation.ok ? "reconciled" : "does not reconcile"}</strong>
+            <span>
+              {story.reconciliation.technical_reclaim} {story.reconciliation.economic_reclaim}
+            </span>
+          </p>
+          <p className={story.reference_task.ok && !story.reference_task.matches_on_chain_evidence ? "ok" : "blocked"}>
+            <strong>Git audit {story.reference_task.ok ? "accepted" : "rejected"}</strong>
+            <span>
+              {story.reference_task.commit.slice(0, 12)} · {story.reference_task.file_count ?? 0} files · digest{" "}
+              {story.reference_task.evidence_hex.slice(0, 12)}… · {story.reference_task.note}
+            </span>
+          </p>
+        </>
+      ) : (
+        <p className="lede">Reading the committed sources…</p>
+      )}
+    </section>
+  );
+}
 
 function WorkflowRun() {
   const [report, setReport] = useState<WorkflowReport | null>(null);
@@ -278,7 +303,10 @@ function WorkflowRun() {
   return (
     <section className="evidence panel">
       <h2>Agent workflow</h2>
-      <p className="lede">Five roles on the reference ledger. A bound account can sign its own call. Nothing is submitted.</p>
+      <p className="lede">
+        Five roles on the reference ledger. The live testnet tree is one child under one root. This run does not
+        replay that settlement and does not check CIS-8004. Nothing is submitted.
+      </p>
       <button className="solid" type="button" onClick={run} disabled={pending}>
         {pending ? "Running…" : "Run research"}
       </button>
@@ -332,7 +360,31 @@ function WorkflowRun() {
   );
 }
 
-function Entrypoints() {
+function Entrypoints({ roles }: { roles?: Record<string, string> }) {
+  const owner = roles?.owner ?? OWNER;
+  const evaluator = roles?.evaluator ?? owner;
+  const worker = roles?.worker ?? owner;
+  const orchestrator = roles?.orchestrator ?? owner;
+  const actions = [
+    {
+      name: "Delegate",
+      path: "/delegations",
+      body: { sender: orchestrator, parent: 1, holder: worker, scope: 1, budget: 1_000_000, expires: FUTURE },
+    },
+    {
+      name: "Settle",
+      path: "/settlements",
+      body: { sender: evaluator, mandate_id: 2, operation: 1, cost: 1_000_000, receipt: FRESH_RECEIPT },
+    },
+    { name: "Revoke", path: "/revocations", body: { sender: owner, mandate_id: 1 } },
+    { name: "Close", path: "/closures", body: { sender: owner, mandate_id: 2 } },
+    { name: "Register", path: "/register", body: { sender: owner, agent: worker } },
+    {
+      name: "Create root",
+      path: "/roots",
+      body: { sender: owner, holder: orchestrator, scope: 3, budget: 1_000_000, expires: FUTURE },
+    },
+  ];
   const [pending, setPending] = useState<string | null>(null);
   const [decision, setDecision] = useState<{
     name: string;
@@ -345,7 +397,7 @@ function Entrypoints() {
   } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
-  const run = (action: (typeof PREVIEWS)[number]) => {
+  const run = (action: (typeof actions)[number]) => {
     setPending(action.name);
     setProblem(null);
     fetch("/api/preview", {
@@ -377,7 +429,7 @@ function Entrypoints() {
       <h2>Entrypoint preview</h2>
       <p className="lede">Simulates the contract on a finalized block. Nothing is submitted.</p>
       <div className="sandbox-actions entry-grid">
-        {PREVIEWS.map((action) => (
+        {actions.map((action) => (
           <button key={action.name} type="button" onClick={() => run(action)} disabled={pending !== null}>
             {pending === action.name ? "Reading…" : action.name}
           </button>
@@ -435,7 +487,7 @@ function GraphCanvas({ nodes, edges }: { nodes: Node[]; edges: Edge[] }) {
   );
 }
 
-function layout(mandates: Mandate[], stacked: boolean): { nodes: Node[]; edges: Edge[] } {
+function layout(mandates: Mandate[], stacked: boolean, roles?: Record<string, string>): { nodes: Node[]; edges: Edge[] } {
   const children = new Map<number | null, Mandate[]>();
   for (const mandate of mandates) {
     const key = mandate.parent;
@@ -451,7 +503,10 @@ function layout(mandates: Mandate[], stacked: boolean): { nodes: Node[]; edges: 
         id: String(mandate.id),
         type: "mandate",
         position: { x: stacked ? 48 : 48 + depth * 520, y: here },
-        data: mandate,
+        data: {
+          ...mandate,
+          roleName: Object.entries(roles ?? {}).find(([, address]) => address === mandate.holder)?.[0] ?? "",
+        },
         draggable: false,
       });
       if (mandate.parent !== null) {
@@ -480,6 +535,8 @@ export function App() {
   const [graph, setGraph] = useState<Graph | null>(null);
   const [evidence, setEvidence] = useState<EvidenceReport | null>(null);
   const [attacks, setAttacks] = useState<AttackReport | null>(null);
+  const [identity, setIdentity] = useState<IdentityReport | null>(null);
+  const [story, setStory] = useState<StoryReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [stacked, setStacked] = useState(() => window.matchMedia("(max-width: 980px)").matches);
@@ -509,11 +566,25 @@ export function App() {
         setAttacks(body as AttackReport);
       })
       .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
+    fetch("/api/identity")
+      .then(async (response) => {
+        const body = await response.json();
+        if (!response.ok) throw new Error(body.error ?? response.statusText);
+        setIdentity(body as IdentityReport);
+      })
+      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
     fetch("/api/evidence")
       .then(async (response) => {
         const body = await response.json();
         if (!response.ok) throw new Error(body.error ?? response.statusText);
         setEvidence(body as EvidenceReport);
+      })
+      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
+    fetch("/api/story")
+      .then(async (response) => {
+        const body = await response.json();
+        if (!response.ok) throw new Error(body.error ?? response.statusText);
+        setStory(body as StoryReport);
       })
       .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
   }, []);
@@ -523,7 +594,7 @@ export function App() {
   }, [refresh]);
 
   const flow = useMemo(
-    () => (graph ? layout(graph.mandates, stacked) : { nodes: [], edges: [] }),
+    () => (graph ? layout(graph.mandates, stacked, graph.roles) : { nodes: [], edges: [] }),
     [graph, stacked],
   );
 
@@ -540,7 +611,13 @@ export function App() {
             <strong>{graph ? ccd(graph.balance) : "—"}</strong>
           </div>
           <div className="header-actions">
-            <a href={CONTRACT_URL}>Contract 13175,0</a>
+            {graph ? (
+              <a href={graph.explorer ?? contractUrl(graph.contract.index, graph.contract.subindex)}>
+                Contract {graph.contract.index},{graph.contract.subindex}
+              </a>
+            ) : (
+              <span>Contract</span>
+            )}
             {graph ? (
               <span className="pill">{graph.mandates.every((mandate) => mandate.closed) ? "Tree closed" : "Tree open"}</span>
             ) : null}
@@ -557,13 +634,18 @@ export function App() {
         </div>
       </header>
       {error ? <p className="banner">{error}</p> : null}
+      {graph?.note ? <p className="banner">{graph.note}</p> : null}
       <section className="workspace">
         <div className="stage">
           <p className="canvas-note">
             {graph
-              ? `${graph.mandates.length} mandates on contract 13175,0 (${graph.version ?? "v1"} via ${
-                  graph.source === "grpc-v2-indexer" ? "gRPC v2 indexer" : graph.source ?? "concordium-client"
-                }). ${ccd(graph.balance)} still held. Block ${graph.block.slice(0, 8)}.`
+              ? `${graph.mandates.length} mandates on contract ${graph.contract.index},${graph.contract.subindex} (${graph.version ?? "v1"} via ${
+                  graph.source === "recorded-v2"
+                    ? "recorded evidence, not a fresh query"
+                    : graph.source === "grpc-v2-indexer"
+                      ? "gRPC v2 indexer"
+                      : graph.source ?? "concordium-client"
+                }). ${ccd(graph.balance)} still held. Block ${graph.block.slice(0, 8)}. ${roleLine(graph)}`
               : loading
                 ? "Reading the contract…"
                 : "No mandates loaded."}
@@ -577,7 +659,38 @@ export function App() {
         <aside>
           <Sandbox />
           <WorkflowRun />
-          <Entrypoints />
+          <StoryPanel story={story} />
+          <Entrypoints roles={graph?.roles} />
+          <section className="evidence panel">
+            <h2>Agent registry</h2>
+            <p className="lede">
+              Concordium account authentication is not CIS-8004 registration. The mandate contract does not check the
+              registry. The four live accounts were created from one identity.
+            </p>
+            {(identity?.roles ?? []).map((role) => (
+              <p key={role.role} className={role.ok ? "ok" : "blocked"}>
+                <strong>{role.role} {role.cis8004_registered ? "CIS-8004 agent" : "account only"}</strong>
+                <span>
+                  {role.ok
+                    ? `${short(role.account)} · registry <${identity?.registry.index}, ${identity?.registry.subindex}> · ${
+                        role.cis8004_registered ? "agent record found" : "no agent owned by this account"
+                      }.`
+                    : role.error}
+                </span>
+              </p>
+            ))}
+            {identity?.sample ? (
+              <p className={identity.sample.mandategraph_role ? "blocked" : "ok"}>
+                <strong>Public sample, not a mandate holder</strong>
+                <span>
+                  {`token ${identity.sample.token_id} · ${identity.sample.status ?? "unknown"} · ${short(identity.sample.owner_account)} · ${
+                    identity.sample.owner_matches_wallet ? "wallet matches owner" : "wallet differs from owner"
+                  }. ${identity.sample.live_query ? "Live registry read." : "Recorded registry evidence."} ${identity.sample.note}`}
+                </span>
+              </p>
+            ) : null}
+            {identity ? null : <p className="lede">Checking the registry…</p>}
+          </section>
           <section className="evidence panel">
             <h2>Adversarial checks</h2>
             {(attacks?.attacks ?? []).map((attack) => (
